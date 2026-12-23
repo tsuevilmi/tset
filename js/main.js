@@ -1322,6 +1322,39 @@ MOVIES.forEach((movie, index) => {
 
 const builders = createBuilders(scene, { x: CINEMA_CENTER_X, z: rackWallZ });
 
+// Catalog changes can alter the building geometry. Offer a safe rebuild rather
+// than silently moving walls around players who are already inside.
+const catalogVersion = JSON.stringify([GALLERY, MOVIES]);
+let catalogCheckRunning = false;
+let catalogNotice = null;
+async function checkCatalogUpdates() {
+  if (catalogCheckRunning || catalogNotice) return;
+  catalogCheckRunning = true;
+  try {
+    const [galleryResponse, movieResponse] = await Promise.all([
+      fetch('gallery.json', { cache: 'no-store' }),
+      fetch('movies.json', { cache: 'no-store' })
+    ]);
+    if (!galleryResponse.ok || !movieResponse.ok) return;
+    const gallery = await galleryResponse.json();
+    const movieData = await movieResponse.json();
+    const movies = Array.isArray(movieData) ? movieData : (movieData.movies || []);
+    if (JSON.stringify([gallery, movies]) === catalogVersion) return;
+    builders.notify();
+    catalogNotice = document.createElement('button');
+    catalogNotice.textContent = 'Новые экспонаты — обновить галерею';
+    catalogNotice.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10000;padding:12px;background:#24201b;color:white;border:1px solid #c4a16d;border-radius:8px;cursor:pointer';
+    catalogNotice.addEventListener('click', () => location.reload());
+    document.body.appendChild(catalogNotice);
+  } catch (error) {
+    console.warn('Проверка каталога:', error);
+  } finally {
+    catalogCheckRunning = false;
+  }
+}
+setInterval(checkCatalogUpdates, 30000);
+
+
 // Свет входа и локальное слабое освещение кинозала.
 const cinemaEntryLight = new THREE.PointLight(0xc69b61, 0.65, 9, 2);
 cinemaEntryLight.position.set(CINEMA_X_MIN + 1.7, 3.8, 0); scene.add(cinemaEntryLight);
