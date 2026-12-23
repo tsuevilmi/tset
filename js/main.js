@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { loadGalleryData } from './data.js';
 import { createMinimap } from './minimap.js';
 import { createMultiplayerSystem } from './multiplayer.js';
+import { createBuilders } from './builders.js';
 
 const loadingEl = document.getElementById('loading');
 const { GALLERY, paintings, MOVIES } = await loadGalleryData();
@@ -1318,6 +1319,8 @@ MOVIES.forEach((movie, index) => {
   label.position.set(x, y - 0.47, rackWallZ + 0.92);
   scene.add(label);
 });
+
+const builders = createBuilders(scene, { x: CINEMA_CENTER_X, z: rackWallZ });
 
 // Свет входа и локальное слабое освещение кинозала.
 const cinemaEntryLight = new THREE.PointLight(0xc69b61, 0.65, 9, 2);
@@ -3334,6 +3337,7 @@ function animate() {
   } else {
     interactionCheckAccumulator = 0;
   }
+  builders.update(dt);
   tickMultiplayer(dt);
   syncRemoteWheelchair();
   syncCinemaPresence();
