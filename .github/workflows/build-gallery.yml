@@ -1,0 +1,43 @@
+name: Build gallery catalogs
+on:
+  push:
+    paths:
+      - 'images/**'
+      - 'movies/**'
+      - 'generate_gallery.py'
+      - 'generate_movies.py'
+      - '.github/workflows/build-gallery.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gallery-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install media tools
+        run: |
+          python -m pip install Pillow
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Generate catalogs
+        run: |
+          python generate_gallery.py
+          python generate_movies.py
+      - name: Commit generated files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- gallery.json movies.json movies/_generated
+          if ! git diff --cached --quiet; then
+            git commit -m "Update gallery catalogs [skip ci]"
+            git push
+          fi
