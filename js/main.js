@@ -2232,6 +2232,25 @@ function isLocalPlayerInsideCinema(margin = 0.35) {
          z >= -CINEMA_HALF_D + margin && z <= CINEMA_HALF_D - margin;
 }
 
+function syncCinemaPresence() {
+  const inside = isLocalPlayerInsideCinema(0);
+  if (inside === cinemaWasInside) return;
+  cinemaWasInside = inside;
+  if (!inside) {
+    if (moviePlayback && moviePlayback.isRemote) stopProjection({ fromRemote: true });
+    else if (moviePlayback && moviePlayback.video) {
+      cinemaSavedMuted = moviePlayback.video.muted;
+      moviePlayback.video.muted = true;
+    }
+  } else {
+    if (moviePlayback && moviePlayback.isController && moviePlayback.video && cinemaSavedMuted !== null) {
+      moviePlayback.video.muted = cinemaSavedMuted;
+      cinemaSavedMuted = null;
+    }
+    if (!moviePlayback && latestCinemaRecords.length) handleRemotePlayersSnapshot(latestCinemaRecords);
+  }
+}
+
 function syncMovieHudVisibility() {
   const active = !!(isProjecting && moviePlayback && isLocalPlayerInsideCinema());
   movieHud.classList.toggle('show', active);
@@ -2251,6 +2270,9 @@ let heldFilm = null;
 let isProjecting = false;
 let moviePlayback = null;
 let remoteCinemaActive = false;
+let latestCinemaRecords = [];
+let cinemaWasInside = false;
+let cinemaSavedMuted = null;
 const movieSpeeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 let movieSpeedIndex = 3;
 let heldReelVisual = null;
@@ -2429,6 +2451,12 @@ function seekGifPlayback(gif, totalElapsedMs) {
 }
 
 function handleRemotePlayersSnapshot(records) {
+  latestCinemaRecords = records;
+  // A spectator outside the room must not attach to the shared media.
+  if (!isLocalPlayerInsideCinema(0)) {
+    if (moviePlayback && moviePlayback.isRemote) stopProjection({ fromRemote: true });
+    return;
+  }
   const remoteOwner = records.find(record => record.id !== multiplayerSystem?.playerId && record.cinema && record.cinema.active);
   remoteCinemaActive = !!remoteOwner;
 
@@ -3308,6 +3336,7 @@ function animate() {
   }
   tickMultiplayer(dt);
   syncRemoteWheelchair();
+  syncCinemaPresence();
   updateMoviePlayback(dt);
   syncMovieHudVisibility();
   updateMovieVideoOverlay();
