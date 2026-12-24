@@ -2818,8 +2818,11 @@ function setFlyMode(enabled) {
   const nextMode = enabled === true;
   if (nextMode && isRidingWheelchair) exitWheelchairRide();
 
-  // Repeated fly(true) is also a recovery command if the camera was moved below the floor.
-  camera.position.y = Math.max(FLY_MIN_HEIGHT, camera.position.y);
+  // Clamp only when entering flight from the normal world. Repeated fly(true)
+  // must not pull a player back up while they are intentionally underground.
+  if (nextMode && !flyMode) {
+    camera.position.y = Math.max(FLY_MIN_HEIGHT, camera.position.y);
+  }
   flyMode = nextMode;
   flyIndicator.classList.toggle('show', flyMode);
 
@@ -2834,6 +2837,8 @@ function setFlyMode(enabled) {
     sittingBench = null;
     sittingAnchor = null;
     sittingSeatIndex = -1;
+    // Leaving flight underground returns the player to the normal floor level.
+    camera.position.y = Math.max(FLY_MIN_HEIGHT, camera.position.y);
     targetY = FLY_MIN_HEIGHT;
     keys['ControlLeft'] = false;
     keys['ControlRight'] = false;
@@ -4324,7 +4329,8 @@ function updateMovement(dt) {
   if (flyMode) {
     camera.position.x = newX;
     camera.position.z = newZ;
-    camera.position.y = Math.max(FLY_MIN_HEIGHT, newY);
+    // Flight has no lower altitude limit: Control can take the player below the floor.
+    camera.position.y = newY;
   } else {
     if (!checkCollision(newX, camera.position.z, camera.position.y)) camera.position.x = newX;
     if (!checkCollision(camera.position.x, newZ, camera.position.y)) camera.position.z = newZ;
