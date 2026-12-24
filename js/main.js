@@ -1365,9 +1365,10 @@ const knownGalleryFiles = new Map(
   Object.entries(GALLERY).map(([artist, files]) => [artist, new Set(files)])
 );
 const knownMovieKeys = new Set(MOVIES.map(movie => getMovieStableKey(movie)));
-const hallByArtist = new Map(artistHalls.map(hall => [hall.artist, hall]));
+const hallByArtist = new Map();
 let catalogCheckRunning = false;
 let catalogNotice = null;
+const pendingMovieCounts = [0, 0, 0];
 
 function showCatalogReloadNotice(message) {
   if (catalogNotice) return;
@@ -1378,10 +1379,10 @@ function showCatalogReloadNotice(message) {
   document.body.appendChild(catalogNotice);
 }
 
-function getQueuedMovieTarget(index, queuedPerRow) {
+function getQueuedMovieTarget(index) {
   const row = Math.floor(index / CINEMA_COLS);
   if (row >= 3) return null;
-  const countBefore = movieRowCounts[row] + queuedPerRow[row];
+  const countBefore = movieRowCounts[row] + pendingMovieCounts[row];
   const firstX = countBefore > 0
     ? CINEMA_CENTER_X - ((countBefore - 1) * rackPitch) / 2
     : CINEMA_CENTER_X;
@@ -1390,7 +1391,7 @@ function getQueuedMovieTarget(index, queuedPerRow) {
 }
 
 async function checkCatalogUpdates() {
-  if (catalogCheckRunning) return;
+  if (catalogCheckRunning || !gameStarted) return;
   catalogCheckRunning = true;
   try {
     const [galleryResponse, movieResponse] = await Promise.all([
@@ -1438,11 +1439,10 @@ async function checkCatalogUpdates() {
       }
     }
 
-    const queuedPerRow = [0, 0, 0];
     for (const movie of latestMovies) {
       const key = getMovieStableKey(movie);
       if (!key || knownMovieKeys.has(key)) continue;
-      const index = MOVIES.length + queuedPerRow.reduce((sum, value) => sum + value, 0);
+      const index = MOVIES.length + pendingMovieCounts.reduce((sum, value) => sum + value, 0);
       const row = Math.floor(index / CINEMA_COLS);
       if (row >= 3) {
         knownMovieKeys.add(key);
@@ -1623,6 +1623,7 @@ hallData.forEach((data) => {
     paintings: GALLERY[artist]
   });
 });
+artistHalls.forEach(hall => hallByArtist.set(hall.artist, hall));
 
 /* =========================================================
    РАЗМЕЩЕНИЕ КАРТИН — ПО ПЕРИМЕТРУ С МИН. ЗАЗОРОМ
