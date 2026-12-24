@@ -3832,7 +3832,10 @@ function startFilmThief(reason) {
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.scale.setScalar(1.12);
   filmThiefEye.visible = true;
-  filmThiefState = { reason, mode: 'chasing', elapsed: 0 };
+  filmThiefState = {
+    reason, mode: 'chasing', elapsed: 0,
+    path: [], pathRefreshAt: 0
+  };
   startNightmareMode();
   if (isMobile && !mobile.runToggle) {
     const runButton = document.getElementById('mobileRun');
@@ -3967,7 +3970,23 @@ function updateFilmThief(dt) {
     return;
   }
   const speed = filmThiefState.reason === 'deleted' ? 4.2 : 3.9;
-  moveFilmThiefWithCollision(target, speed, dt);
+  const now = performance.now();
+  if (!filmThiefState.pathRefreshAt || now >= filmThiefState.pathRefreshAt || !filmThiefState.path.length) {
+    // Reuse the gallery's A* navigation grid so the eye can go around doors,
+    // gallery partitions and the changing nightmare walls instead of clipping through them.
+    const route = findWheelchairPath(filmThiefEye.position, target);
+    filmThiefState.path = route || [];
+    filmThiefState.pathRefreshAt = now + 650;
+  }
+  while (filmThiefState.path.length &&
+      Math.hypot(
+        filmThiefState.path[0].x - filmThiefEye.position.x,
+        filmThiefState.path[0].z - filmThiefEye.position.z
+      ) < 0.28) {
+    filmThiefState.path.shift();
+  }
+  const waypoint = filmThiefState.path[0] || target;
+  moveFilmThiefWithCollision(waypoint, speed, dt);
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.rotation.z = Math.sin(filmThiefState.elapsed * 7) * 0.06;
   filmThiefEye.scale.setScalar(1.12 * (0.97 + Math.sin(filmThiefState.elapsed * 8) * 0.025));
