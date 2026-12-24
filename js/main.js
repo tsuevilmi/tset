@@ -3,6 +3,7 @@ import { loadGalleryData } from './data.js';
 import { createMinimap } from './minimap.js';
 import { createMultiplayerSystem } from './multiplayer.js';
 import { createBuilders } from './builders.js';
+import { installCheats } from './cheats.js';
 
 const loadingEl = document.getElementById('loading');
 const { GALLERY, paintings, MOVIES } = await loadGalleryData();
@@ -2789,9 +2790,12 @@ let sittingSeatIndex = -1;
 let flyMode = false;
 const flyIndicator = document.getElementById('flyIndicator');
 
-function toggleFly() {
-  if (!flyMode && isRidingWheelchair) exitWheelchairRide();
-  flyMode = !flyMode;
+function setFlyMode(enabled) {
+  const nextMode = enabled === true;
+  if (nextMode === flyMode) return flyMode;
+  if (nextMode && isRidingWheelchair) exitWheelchairRide();
+
+  flyMode = nextMode;
   flyIndicator.classList.toggle('show', flyMode);
   if (flyMode) {
     isSitting = false;
@@ -2799,8 +2803,15 @@ function toggleFly() {
     sittingAnchor = null;
     targetY = camera.position.y;
     if (isMobile) document.getElementById('mobileSit').textContent = 'SIT';
+  } else {
+    // After leaving flight mode, gently return to the normal standing height.
+    targetY = 1.7;
+    if (isMobile) document.getElementById('mobileSit').textContent = 'SIT';
   }
+  return flyMode;
 }
+
+installCheats({ setFlyMode });
 
 addEventListener('keydown', e => {
   if (e.code === 'KeyM' && !e.repeat && gameStarted &&
@@ -2837,7 +2848,6 @@ addEventListener('keydown', e => {
     }
     return;
   }
-  if (e.code === 'KeyV') toggleFly();
   if (e.code === 'KeyF' && !flyMode) toggleSit();
   if (e.code === 'KeyE') tryInteract();
   if (e.code === 'KeyQ') dropFilm();
