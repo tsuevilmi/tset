@@ -282,10 +282,9 @@ const compareArtistNames = (a, b) => String(a).localeCompare(String(b), undefine
 const artists = Object.keys(GALLERY).sort(compareArtistNames);
 const roomSizes = artists.map(artist => getRoomSize(GALLERY[artist].length));
 const initialMaxRoomSize = roomSizes.length ? Math.max(HALL_SIZE, ...roomSizes) : HALL_SIZE;
-const ROOM_GROWTH_HEADROOM = 12;
-const maxRoomSize = initialMaxRoomSize + ROOM_GROWTH_HEADROOM;
-
-// Небольшой запас вокруг каждого зала позволяет раздвигать стены без перестройки здания.
+// Возвращаем прежнюю плотность сетки: крупнейшая комната плюс 6 м.
+// Меньшие залы по-прежнему могут расширяться до этого размера.
+const maxRoomSize = initialMaxRoomSize;
 const CELL_SIZE = maxRoomSize + 6;
 
 // Делаем нечётную сетку, чтобы центральная ячейка точно совпадала с главным холлом.
