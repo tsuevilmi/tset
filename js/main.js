@@ -1718,6 +1718,14 @@ artistHalls.forEach(hall => {
 /* =========================================================
    МИНИ-КАРТА
    ========================================================= */
+const minimapElement = document.getElementById('minimap');
+const mapToggle = document.getElementById('mobileMapToggle');
+function toggleMinimap() {
+  const hidden = minimapElement.classList.toggle('is-hidden');
+  mapToggle.textContent = hidden ? 'MAP: OFF' : 'MAP: ON';
+  mapToggle.classList.toggle('active', !hidden);
+  mapToggle.setAttribute('aria-pressed', String(!hidden));
+}
 const minimapCanvas = document.getElementById('minimapCanvas');
 const drawMinimap = createMinimap({
   canvas: minimapCanvas,
@@ -1763,6 +1771,14 @@ function toggleFly() {
 }
 
 addEventListener('keydown', e => {
+  if (e.code === 'KeyM' && !e.repeat && gameStarted &&
+      !modal.classList.contains('show') &&
+      !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) &&
+      !document.activeElement?.isContentEditable) {
+    e.preventDefault();
+    toggleMinimap();
+    return;
+  }
   keys[e.code] = true;
   if (isProjecting) {
     if (e.code === 'Escape' && !e.repeat) {
@@ -1899,14 +1915,7 @@ if (isMobile) {
     e.preventDefault(); if (!flyMode) toggleSit();
   }, {passive:false});
 
-  const mapToggle = document.getElementById('mobileMapToggle');
-  const minimapElement = document.getElementById('minimap');
-  mapToggle.addEventListener('click', () => {
-    const hidden = minimapElement.classList.toggle('is-hidden');
-    mapToggle.textContent = hidden ? 'MAP: OFF' : 'MAP: ON';
-    mapToggle.classList.toggle('active', !hidden);
-    mapToggle.setAttribute('aria-pressed', String(!hidden));
-  });
+  document.getElementById('mobileMapToggle').addEventListener('click', toggleMinimap);
 }
 
 /* =========================================================
