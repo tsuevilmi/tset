@@ -2,7 +2,8 @@
 export function createMinimap({
   canvas, buildingWidth, buildingDepth, buildingCenterX,
   halls, walls, columns, benches, camera, getYaw, isInsideSecretRoom,
-  getRemotePlayers = () => new Map(), getLocalPlayerColor = () => '#c4473e'
+  getRemotePlayers = () => new Map(), getLocalPlayerColor = () => '#c4473e',
+  getFilmThiefMarkers = () => []
 }) {
   const ctx = canvas.getContext('2d');
   const size = 178;
@@ -103,6 +104,32 @@ export function createMinimap({
       ctx.lineWidth = 1.2;
       ctx.strokeStyle = 'rgba(30,28,25,0.9)';
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // A red eye marker reveals active pursuers to every player on the minimap.
+    for (const marker of getFilmThiefMarkers() || []) {
+      if (!marker || !Number.isFinite(marker.x) || !Number.isFinite(marker.z)) continue;
+      if (isInsideSecretRoom(marker.x, marker.z)) continue;
+      const px = cx + marker.x * scale;
+      const py = cy + marker.z * scale;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#850014';
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#240007';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 3.6, 2.3, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff0f1';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
+      ctx.fillStyle = '#e0002a';
+      ctx.fill();
       ctx.restore();
     }
   };
