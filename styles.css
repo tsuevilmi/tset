@@ -456,24 +456,29 @@
   align-items:center;
   justify-content:center;
   flex-direction:column;
-  gap:20px;
+  gap:clamp(12px, 3vh, 24px);
   overflow:hidden;
   pointer-events:none;
-  background:radial-gradient(circle at center, rgba(125,0,9,.96), rgba(7,0,2,.99) 72%);
+  background:radial-gradient(circle at center, rgba(125,0,9,.98), rgba(7,0,2,.995) 72%);
+  opacity:0;
 }
 #nightmareJumpscare.active {
   display:flex;
-  animation:nightmareJumpscareFlash .16s steps(2,end) infinite;
+  animation:nightmareJumpscareBackdrop 1.45s ease-out both;
 }
 .nightmare-jumpscare-eye {
   position:relative;
-  width:min(78vw, 560px);
+  width:min(76vw, 520px);
   aspect-ratio:1.55;
-  border:9px solid #510008;
+  border:clamp(5px, 1.1vw, 9px) solid #510008;
   border-radius:50%;
   background:radial-gradient(ellipse at 50% 48%, #fff 0 42%, #e8dada 62%, #65000a 72%, #170004 80%);
   box-shadow:0 0 26px 12px rgba(255,0,22,.55), 0 0 110px 48px rgba(255,0,18,.26);
-  animation:nightmareJumpscareEye .18s steps(2,end) infinite;
+  opacity:0;
+  transform:scale(.12) rotate(-16deg);
+}
+#nightmareJumpscare.active .nightmare-jumpscare-eye {
+  animation:nightmareJumpscareEyeReveal 1.38s cubic-bezier(.16,.88,.25,1) both;
 }
 .nightmare-jumpscare-eye span {
   position:absolute;
@@ -495,26 +500,45 @@
   box-shadow:0 0 8px rgba(255,0,0,.8);
 }
 .nightmare-jumpscare-caption {
+  max-width:calc(100vw - 28px);
   color:#fff0f0;
-  font:900 clamp(22px, 5vw, 42px) 'Courier New',monospace;
-  letter-spacing:.22em;
+  font:900 clamp(16px, 4.4vw, 36px)/1.15 'Courier New',monospace;
+  letter-spacing:.12em;
+  text-align:center;
   text-shadow:0 0 12px #ff001b, 0 0 36px #a00014;
-  animation:nightmareJumpscareCaption .24s steps(2,end) infinite;
+  opacity:0;
+  transform:translateY(14px) scale(.82);
 }
-@keyframes nightmareJumpscareFlash {
-  0%, 100% { filter:brightness(1); }
-  50% { filter:brightness(1.7) contrast(1.25); }
+#nightmareJumpscare.active .nightmare-jumpscare-caption {
+  animation:nightmareJumpscareCaptionReveal .72s .18s cubic-bezier(.18,.8,.25,1) both;
 }
-@keyframes nightmareJumpscareEye {
-  0%, 100% { transform:translateX(-7px) scale(1.02); }
-  50% { transform:translateX(7px) scale(.96); }
+@keyframes nightmareJumpscareBackdrop {
+  0% { opacity:0; }
+  12% { opacity:1; }
+  100% { opacity:1; }
 }
-@keyframes nightmareJumpscareCaption {
-  0%, 100% { opacity:1; transform:scale(1); }
-  50% { opacity:.72; transform:scale(1.06); }
+@keyframes nightmareJumpscareEyeReveal {
+  0% { opacity:0; transform:scale(.12) rotate(-16deg); }
+  17% { opacity:1; transform:scale(1.16) rotate(5deg); }
+  27% { transform:scale(.92) rotate(-2.5deg); }
+  39% { transform:scale(1.035) rotate(1deg); }
+  52%, 100% { opacity:1; transform:scale(1) rotate(0); }
+}
+@keyframes nightmareJumpscareCaptionReveal {
+  0% { opacity:0; transform:translateY(14px) scale(.82); }
+  72% { opacity:1; transform:translateY(-2px) scale(1.035); }
+  100% { opacity:1; transform:translateY(0) scale(1); }
+}
+@media (max-width:700px) {
+  .nightmare-jumpscare-eye { width:min(72vw, 360px); }
+  .nightmare-jumpscare-caption {
+    font-size:clamp(14px, 4vw, 21px);
+    letter-spacing:.075em;
+    max-width:calc(100vw - 24px);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   #nightmareJumpscare.active,
-  .nightmare-jumpscare-eye,
-  .nightmare-jumpscare-caption { animation:none; }
+  #nightmareJumpscare.active .nightmare-jumpscare-eye,
+  #nightmareJumpscare.active .nightmare-jumpscare-caption { animation:none; opacity:1; transform:none; }
 }
