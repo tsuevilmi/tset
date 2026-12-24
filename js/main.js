@@ -4166,15 +4166,19 @@ async function loadProjectionItem(index) {
             updateMovieHud(false);
           });
         };
-        attemptMobilePlayback(true);
+        // Put the native video over the cinema screen before asking Safari to play.
         await waitForVideoReady(video, false, videoSrc);
+        if (moviePlayback !== playback || playback.loadToken !== token || !isProjecting) return;
+        fitCinemaScreen(video.videoWidth, video.videoHeight, true);
+        updateMovieVideoOverlay();
+        attemptMobilePlayback(true);
       } else {
         const playPromise = video.play();
         await Promise.all([playPromise, waitForVideoReady(video, true, videoSrc)]);
       }
       if (moviePlayback !== playback || playback.loadToken !== token || !isProjecting) return;
 
-      fitCinemaScreen(video.videoWidth, video.videoHeight, true);
+      if (!isMobile) fitCinemaScreen(video.videoWidth, video.videoHeight, true);
 
       playback.loading = false;
       video.playbackRate = playback.speed;
