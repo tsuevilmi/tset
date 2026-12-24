@@ -3571,7 +3571,7 @@ function syncRemoteFilmThiefEyes(records) {
       remote.mode = 'chasing';
       remote.elapsed = 0;
     }
-    remote.eye.visible = true;
+    remote.eye.visible = !(remote.mode === 'vanishing' && remote.elapsed >= 1.15);
   }
   for (const [id, remote] of remoteFilmThiefEyes) {
     if (activeIds.has(id)) continue;
@@ -3595,8 +3595,9 @@ function updateRemoteFilmThiefEyes(dt) {
       eye.scale.setScalar(1.12 * Math.pow(1 - progress, 1.5));
       eye.position.y += dt * (1.2 + progress * 2.8);
       if (progress >= 1) {
-        scene.remove(eye);
-        remoteFilmThiefEyes.delete(id);
+        // Keep the hidden entry until the owner clears the network state,
+        // so late snapshots cannot respawn an already vanished eye.
+        eye.visible = false;
       }
     } else {
       eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length) * 0.08;
