@@ -3,27 +3,45 @@ import * as THREE from 'three';
 // Three floating black eyes with red pupils. They exist in the scene but remain
 // invisible until a newly added exhibit gives them a placement task.
 export function createBuilders(scene, camera) {
-  const eyeGeometry = new THREE.BoxGeometry(0.58, 0.58, 0.58);
+  const eyeShape = new THREE.Shape();
+  eyeShape.moveTo(-0.36, -0.36);
+  eyeShape.lineTo(0.36, -0.36);
+  eyeShape.lineTo(0.36, 0.36);
+  eyeShape.lineTo(-0.36, 0.36);
+  eyeShape.closePath();
+  const eyeGeometry = new THREE.ExtrudeGeometry(eyeShape, {
+    depth: 0.72,
+    bevelEnabled: true,
+    bevelSegments: 3,
+    bevelSize: 0.055,
+    bevelThickness: 0.055,
+    steps: 1,
+    curveSegments: 1
+  });
+  eyeGeometry.center();
   const black = new THREE.MeshPhysicalMaterial({
     color: 0x030305, roughness: 0.24, metalness: 0.12, clearcoat: 0.9
+  });
+  const bevelBlack = new THREE.MeshPhysicalMaterial({
+    color: 0x17171d, roughness: 0.34, metalness: 0.18, clearcoat: 0.65
   });
   const red = new THREE.MeshBasicMaterial({ color: 0xff1717 });
   const eyes = [];
 
   for (let index = 0; index < 3; index++) {
     const root = new THREE.Group();
-    const eyeball = new THREE.Mesh(eyeGeometry, black);
+    const eyeball = new THREE.Mesh(eyeGeometry, [black, bevelBlack]);
     root.add(eyeball);
 
-    const redPupil = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.055), red);
-    redPupil.position.set(0, 0, 0.302);
+    const redPupil = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.09), red);
+    redPupil.position.set(0, 0, 0.465);
     root.add(redPupil);
 
     const glint = new THREE.Mesh(
-      new THREE.BoxGeometry(0.045, 0.045, 0.018),
+      new THREE.BoxGeometry(0.06, 0.06, 0.025),
       new THREE.MeshBasicMaterial({ color: 0xffc0c0 })
     );
-    glint.position.set(-0.055, 0.065, 0.337);
+    glint.position.set(-0.075, 0.085, 0.52);
     root.add(glint);
 
     root.visible = false;
@@ -43,14 +61,14 @@ export function createBuilders(scene, camera) {
     eyes.forEach((eye, index) => {
       const angle = eye.phase;
       eye.home.set(
-        target.x + Math.cos(angle) * 0.48,
-        target.y + 0.32 + (index === 1 ? 0.18 : 0),
-        target.z + Math.sin(angle) * 0.48
+        target.x + Math.cos(angle) * 0.72,
+        target.y + 0.42 + (index === 1 ? 0.18 : 0),
+        target.z + Math.sin(angle) * 0.72
       );
       eye.root.position.set(
-        target.x + Math.cos(angle) * 2.1,
-        target.y + 1.8 + index * 0.22,
-        target.z + Math.sin(angle) * 2.1
+        target.x + Math.cos(angle) * 2.4,
+        target.y + 2.0 + index * 0.22,
+        target.z + Math.sin(angle) * 2.4
       );
       eye.root.visible = true;
       eye.root.scale.setScalar(0.05);
@@ -59,7 +77,7 @@ export function createBuilders(scene, camera) {
 
   function enqueue(target, place, animateTask) {
     const point = target && target.isVector3
-      ? target.clone()
+      ? target
       : new THREE.Vector3(Number(target?.x) || 0, Number(target?.y) || 0, Number(target?.z) || 0);
     queue.push({ target: point, place: typeof place === 'function' ? place : () => {}, animate: typeof animateTask === 'function' ? animateTask : null, placed: false });
     startNext();
@@ -80,11 +98,16 @@ export function createBuilders(scene, camera) {
       const t = Math.min(1, elapsed / approachDuration);
       const eased = t * t * (3 - 2 * t);
       const hover = Math.sin(elapsed * 5 + eye.phase) * 0.055;
-      const destination = eye.home.clone();
+      const destination = new THREE.Vector3(
+        target.x + Math.cos(eye.phase) * 0.72,
+        target.y + 0.42 + (index === 1 ? 0.18 : 0),
+        target.z + Math.sin(eye.phase) * 0.72
+      );
+      eye.home.copy(destination);
       const start = new THREE.Vector3(
-        target.x + Math.cos(eye.phase) * 2.1,
-        target.y + 1.8 + index * 0.22,
-        target.z + Math.sin(eye.phase) * 2.1
+        target.x + Math.cos(eye.phase) * 2.4,
+        target.y + 2.0 + index * 0.22,
+        target.z + Math.sin(eye.phase) * 2.4
       );
 
       if (elapsed <= approachDuration) {
@@ -95,9 +118,9 @@ export function createBuilders(scene, camera) {
         if (active.animate) active.animate(workProgress);
         const orbit = elapsed * 1.15 + eye.phase;
         eye.root.position.set(
-          target.x + Math.cos(orbit) * 0.48,
-          target.y + 0.32 + hover,
-          target.z + Math.sin(orbit) * 0.48
+          target.x + Math.cos(orbit) * 0.72,
+          target.y + 0.42 + hover,
+          target.z + Math.sin(orbit) * 0.72
         );
         eye.root.scale.setScalar(1 + Math.sin(elapsed * 8 + eye.phase) * 0.06);
         eye.root.rotation.z = Math.sin(elapsed * 4 + eye.phase) * 0.12;
@@ -105,9 +128,9 @@ export function createBuilders(scene, camera) {
         const leaveT = THREE.MathUtils.clamp((elapsed - approachDuration - workDuration) / leaveDuration, 0, 1);
         const easedLeave = leaveT * leaveT * (3 - 2 * leaveT);
         const end = new THREE.Vector3(
-          target.x + Math.cos(eye.phase) * 2.1,
-          target.y + 1.8 + index * 0.22,
-          target.z + Math.sin(eye.phase) * 2.1
+          target.x + Math.cos(eye.phase) * 2.4,
+          target.y + 2.0 + index * 0.22,
+          target.z + Math.sin(eye.phase) * 2.4
         );
         eye.root.position.lerpVectors(eye.home, end, easedLeave);
         eye.root.scale.setScalar(1 - easedLeave);
