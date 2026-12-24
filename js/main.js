@@ -1400,6 +1400,18 @@ function removeMovieReelFromWorld(key) {
   movieReelRecords.delete(key);
   unregisterInteractable(record.body);
   if (currentHover === record.body) currentHover = null;
+
+  if (heldFilm && getMovieStableKey(heldFilm) === key) {
+    heldFilm = null;
+    heldFilmGroup = null;
+    heldReelVisual.visible = false;
+    filmStatus.classList.remove('show');
+    publishLocalMultiplayerState();
+  }
+  if (moviePlayback && getMovieStableKey(moviePlayback.movie) === key) {
+    stopProjection({ fromRemote: !!moviePlayback.isRemote });
+  }
+
   scene.remove(record.group);
   scene.remove(record.label);
   record.group.traverse(object => {
