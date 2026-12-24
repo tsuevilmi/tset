@@ -3971,7 +3971,7 @@ function updateFilmThief(dt) {
   }
   const speed = filmThiefState.reason === 'deleted' ? 4.2 : 3.9;
   const now = performance.now();
-  if (!filmThiefState.pathRefreshAt || now >= filmThiefState.pathRefreshAt || !filmThiefState.path.length) {
+  if (!filmThiefState.pathRefreshAt || now >= filmThiefState.pathRefreshAt) {
     // Reuse the gallery's A* navigation grid so the eye can go around doors,
     // gallery partitions and the changing nightmare walls instead of clipping through them.
     const route = findWheelchairPath(filmThiefEye.position, target);
