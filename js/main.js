@@ -3529,6 +3529,7 @@ let nightmareMazeNextShiftAt = 0;
 let nightmareStartedAt = 0;
 let nightmareTimerLastSecond = -1;
 let nightmareTimerHideTimer = null;
+let nightmareSavedMobileShadows = null;
 const nightmareMazeMeshes = [];
 const nightmareMazeSegments = [];
 const nightmareMazeAnimatingSegments = [];
@@ -3969,6 +3970,14 @@ function startNightmareMode() {
   }
   nightmareRedOverlay.classList.add('active');
   renderer.domElement.style.filter = isMobile ? '' : 'brightness(.42) contrast(1.25) saturate(1.12)';
+  if (isMobile) {
+    nightmareSavedMobileShadows = {
+      rendererEnabled: renderer.shadowMap.enabled,
+      directionalEnabled: dirLight.castShadow
+    };
+    renderer.shadowMap.enabled = false;
+    dirLight.castShadow = false;
+  }
   startNightmareMusic();
   regenerateNightmareMaze();
   setRemoteNightmareFaces();
@@ -3979,6 +3988,11 @@ function stopNightmareMode() {
   nightmareModeActive = false;
   finishNightmareTimer();
   renderer.domElement.style.filter = '';
+  if (nightmareSavedMobileShadows) {
+    renderer.shadowMap.enabled = nightmareSavedMobileShadows.rendererEnabled;
+    dirLight.castShadow = nightmareSavedMobileShadows.directionalEnabled;
+    nightmareSavedMobileShadows = null;
+  }
   nightmareRedOverlay?.classList.remove('active');
   stopNightmareMusic();
   removeNightmareMaze();
