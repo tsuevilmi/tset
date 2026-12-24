@@ -3006,7 +3006,9 @@ if (isMobile) {
   runButton.addEventListener('click', () => {
     mobile.runToggle = !mobile.runToggle;
     runButton.classList.toggle('active', mobile.runToggle);
-    runButton.textContent = mobile.runToggle ? 'RUN: ON' : 'RUN: OFF';
+    runButton.textContent = mobile.runToggle
+      ? 'RUN: ON'
+      : (filmThiefState ? 'RUN AWAY' : 'RUN: OFF');
   });
 
   let joyId = null, joyCenter = {x:0,y:0};
@@ -3601,11 +3603,19 @@ function startFilmThief(reason) {
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.visible = true;
   filmThiefState = { reason, elapsed: 0 };
+  if (isMobile && !mobile.runToggle) {
+    const runButton = document.getElementById('mobileRun');
+    if (runButton) runButton.textContent = 'RUN AWAY';
+  }
 }
 
 function stopFilmThief() {
   filmThiefState = null;
   filmThiefEye.visible = false;
+  if (isMobile) {
+    const runButton = document.getElementById('mobileRun');
+    if (runButton) runButton.textContent = mobile.runToggle ? 'RUN: ON' : 'RUN: OFF';
+  }
 }
 
 function showFilmReturnNotice() {
