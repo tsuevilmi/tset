@@ -324,6 +324,7 @@ const CINEMA_COLS = Math.max(4, Math.ceil(MOVIES.length / 3));
 const CINEMA_ROWS = Math.max(1, Math.ceil(Math.max(1, MOVIES.length) / CINEMA_COLS));
 const CINEMA_W = Math.max(20, 5.4 + CINEMA_COLS * 1.35);
 const CINEMA_D = Math.min(22, BUILDING_D - 8);
+const CINEMA_HALF_D = CINEMA_D / 2;
 const GALLERY_EDGE_X = GALLERY_W / 2;
 const CINEMA_X_MIN = GALLERY_EDGE_X;
 const CINEMA_X_MAX = CINEMA_X_MIN + CINEMA_W;
@@ -442,7 +443,7 @@ const cinemaTrimMat = new THREE.MeshStandardMaterial({ color: 0x9b8059, roughnes
 const reelMat = new THREE.MeshStandardMaterial({ color: 0x34363c, roughness: 0.55, metalness: 0.55 });
 const reelHubMat = new THREE.MeshStandardMaterial({ color: 0xb18a54, roughness: 0.42, metalness: 0.65 });
 const shelfMat = new THREE.MeshStandardMaterial({ color: 0x3a3028, roughness: 0.75 });
-const CINEMA_HALF_D = CINEMA_D / 2;
+
 
 function makeCinemaWall(x, z, w, d, h = ROOM_H, includeOnMap = true) {
   const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cinemaWallMat);
