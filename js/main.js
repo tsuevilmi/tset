@@ -3650,6 +3650,8 @@ function regenerateNightmareMaze() {
       const geometry = new THREE.BoxGeometry(wallWidth, 2.85, wallDepth);
       const mesh = new THREE.Mesh(geometry, nightmareMazeMaterial);
       mesh.position.set(x, 1.425, z);
+      mesh.scale.y = 0.08;
+      mesh.userData.nightmareMazeFade = 0;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
@@ -3731,6 +3733,9 @@ function stopNightmareMusic() {
   });
   nightmareMusicGain = null;
   nightmareMusicNodes = [];
+  window.setTimeout(() => oldNodes.forEach(node => {
+    try { if (typeof node.disconnect === 'function') node.disconnect(); } catch (_) {}
+  }), 1350);
 }
 
 function setRemoteNightmareFaces() {
@@ -3769,6 +3774,11 @@ function updateNightmareMode() {
   }
   const pulse = 0.70 + (Math.sin(now * 0.0026) + 1) * 0.035;
   renderer.domElement.style.filter = `sepia(.78) saturate(2.4) hue-rotate(305deg) brightness(${pulse.toFixed(3)}) contrast(1.18)`;
+  for (const mesh of nightmareMazeMeshes) {
+    if (mesh.userData.nightmareMazeFade >= 1) continue;
+    mesh.userData.nightmareMazeFade = Math.min(1, mesh.userData.nightmareMazeFade + 0.12);
+    mesh.scale.y = 0.08 + 0.92 * mesh.userData.nightmareMazeFade;
+  }
   setRemoteNightmareFaces();
 }
 
@@ -3829,6 +3839,10 @@ function beginFilmThiefVanish(reason = 'released') {
   filmThiefState.elapsed = 0;
   filmThiefState.startScale = filmThiefEye.scale.x || 1.12;
   stopNightmareMode();
+  if (isMobile) {
+    const runButton = document.getElementById('mobileRun');
+    if (runButton) runButton.textContent = mobile.runToggle ? 'RUN: ON' : 'RUN: OFF';
+  }
   publishLocalMultiplayerState();
 }
 
