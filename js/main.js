@@ -3594,11 +3594,6 @@ function updateRemoteFilmThiefEyes(dt) {
       eye.rotation.x += dt * 5;
       eye.scale.setScalar(Math.pow(1 - progress, 1.5));
       eye.position.y += dt * (1.2 + progress * 2.8);
-      if (progress >= 1) {
-        // Keep the hidden entry until the owner clears the network state,
-        // so late snapshots cannot respawn an already vanished eye.
-        eye.visible = false;
-      }
     } else {
       eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length) * 0.08;
       eye.scale.setScalar(0.96 + Math.sin(performance.now() * 0.006) * 0.035);
