@@ -3557,25 +3557,31 @@ const thiefAuraMaterial = new THREE.SpriteMaterial({
 
 function createPursuerEye(lightweight = isMobile) {
   const root = new THREE.Group();
-  root.add(new THREE.Mesh(thiefCubeGeometry, thiefCubeMaterial));
-  if (!lightweight) root.add(new THREE.LineSegments(thiefEdgeGeometry, thiefEdgeMaterial));
+  const phaseVisual = new THREE.Group();
+  phaseVisual.name = 'eye-phase-visual';
+  phaseVisual.add(new THREE.Mesh(thiefCubeGeometry, thiefCubeMaterial));
+  if (!lightweight) phaseVisual.add(new THREE.LineSegments(thiefEdgeGeometry, thiefEdgeMaterial));
   const bezel = new THREE.Mesh(thiefBezelGeometry, thiefBezelMaterial);
   bezel.position.set(0, 0, 0.525);
-  root.add(bezel);
+  phaseVisual.add(bezel);
   const pupil = new THREE.Mesh(thiefPupilGeometry, thiefPupilMaterial);
   pupil.position.set(0, 0, 0.61);
-  root.add(pupil);
+  phaseVisual.add(pupil);
   if (!lightweight) {
     const glint = new THREE.Mesh(thiefGlintGeometry, thiefGlintMaterial);
     glint.position.set(-0.085, 0.09, 0.69);
-    root.add(glint);
+    phaseVisual.add(glint);
   }
   const aura = new THREE.Sprite(thiefAuraMaterial);
   aura.position.set(0, 0, -0.08);
   const auraSize = isMobile ? 1.85 : 2.8;
   aura.scale.set(auraSize, auraSize, 1);
   aura.renderOrder = 1001;
-  root.add(aura);
+  phaseVisual.add(aura);
+  root.add(phaseVisual);
+  root.userData.phaseVisual = phaseVisual;
+  root.userData.wallBlockedSeconds = 0;
+  root.userData.wallPhase = null;
   root.scale.setScalar(1);
   root.visible = false;
   root.renderOrder = 20;
@@ -4408,23 +4414,106 @@ function beginFilmThiefVanish(reason = 'released') {
   publishLocalMultiplayerState();
 }
 
+function resetEyePhaseVisual(eye) {
+  const visual = eye.userData.phaseVisual;
+  if (!visual) return;
+  visual.position.set(0, 0, 0);
+  visual.rotation.set(0, 0, 0);
+  visual.scale.set(1, 1, 1);
+}
+
+function animateEyePhaseVisual(eye, phase, dt) {
+  const visual = eye.userData.phaseVisual;
+  if (!visual) return;
+  const progress = THREE.MathUtils.clamp(phase.elapsed / phase.duration, 0, 1);
+  const pulse = Math.sin(Math.PI * progress);
+  // The eye twists edge-on, stretches into a slit, then snaps back out of the wall.
+  visual.rotation.z += dt * (18 + pulse * 17) * phase.spin;
+  visual.rotation.x += dt * (7 + pulse * 9);
+  visual.rotation.y += dt * (5 + pulse * 13);
+  visual.scale.set(
+    1 - pulse * 0.88,
+    1 + pulse * 0.72,
+    1 - pulse * 0.58
+  );
+  visual.position.set(
+    Math.sin(progress * Math.PI * 2) * 0.16,
+    Math.sin(progress * Math.PI) * 0.2,
+    Math.sin(progress * Math.PI * 2) * 0.32
+  );
+}
+
 function moveEyeWithCollision(eye, target, speed, dt) {
   const dx = target.x - eye.position.x;
   const dz = target.z - eye.position.z;
-  const distance = Math.hypot(dx, dz);
-  if (distance < 0.001) return;
+  let distance = Math.hypot(dx, dz);
+  const state = eye.userData || (eye.userData = {});
+
+  if (state.wallPhase) {
+    const phase = state.wallPhase;
+    phase.elapsed += dt;
+    if (distance < 0.001) {
+      // Keep drifting along the entry direction if the waypoint changes at the wall.
+      distance = 1;
+    } else {
+      phase.directionX = dx / distance;
+      phase.directionZ = dz / distance;
+    }
+    const phaseStep = Math.min(distance, speed * dt * 1.42);
+    eye.position.x += phase.directionX * phaseStep;
+    eye.position.z += phase.directionZ * phaseStep;
+    eye.position.y += (target.y - eye.position.y) * Math.min(1, dt * 2.8);
+    animateEyePhaseVisual(eye, phase, dt);
+
+    const hasClearedWall = !checkCollision(
+      eye.position.x, eye.position.z, eye.position.y + 0.58, 0.52
+    );
+    if ((phase.elapsed >= 0.48 && hasClearedWall) || phase.elapsed >= 2.35) {
+      state.wallPhase = null;
+      state.wallBlockedSeconds = 0;
+      resetEyePhaseVisual(eye);
+    }
+    return;
+  }
+
+  if (distance < 0.001) {
+    state.wallBlockedSeconds = 0;
+    return;
+  }
+  const startX = eye.position.x;
+  const startZ = eye.position.z;
   const step = Math.min(distance, speed * dt);
-  const nextX = eye.position.x + (dx / distance) * step;
-  const nextZ = eye.position.z + (dz / distance) * step;
-  // Route waypoints already follow walkable corridors; only two cheap axis
-  // collision checks are needed as a safety net instead of 8-way steering.
-  if (!checkCollision(nextX, eye.position.z, eye.position.y + 0.58, 0.52)) {
+  const nextX = startX + (dx / distance) * step;
+  const nextZ = startZ + (dz / distance) * step;
+
+  // Route waypoints are normally clear. If both axes stop making progress,
+  // the eye briefly phases through the obstruction rather than remaining trapped.
+  if (!checkCollision(nextX, startZ, eye.position.y + 0.58, 0.52)) {
     eye.position.x = nextX;
   }
   if (!checkCollision(eye.position.x, nextZ, eye.position.y + 0.58, 0.52)) {
     eye.position.z = nextZ;
   }
   eye.position.y += (target.y - eye.position.y) * Math.min(1, dt * 2.8);
+
+  const moved = Math.hypot(eye.position.x - startX, eye.position.z - startZ);
+  if (distance > 0.85 && moved < Math.max(0.012, step * 0.2)) {
+    state.wallBlockedSeconds = (state.wallBlockedSeconds || 0) + dt;
+  } else {
+    state.wallBlockedSeconds = 0;
+  }
+
+  if (state.wallBlockedSeconds >= 0.9) {
+    const directionLength = Math.max(0.001, distance);
+    state.wallPhase = {
+      elapsed: 0,
+      duration: 1.05,
+      directionX: dx / directionLength,
+      directionZ: dz / directionLength,
+      spin: eye.position.x + eye.position.z >= 0 ? 1 : -1
+    };
+    state.wallBlockedSeconds = 0;
+  }
 }
 
 function moveFilmThiefWithCollision(target, speed, dt) {
