@@ -1619,8 +1619,37 @@ function moveArtistHallToCell(hall, cell) {
   if (!hall || !cell || !hall.roomGroup) return;
   const hx = (cell.col - Math.floor(GRID_COLS / 2)) * CELL_SIZE;
   const hz = (cell.row - Math.floor(GRID_ROWS / 2)) * CELL_SIZE;
-  const dx = hx - hall.x;
-  const dz = hz - hall.z;
+  const oldX = hall.x;
+  const oldZ = hall.z;
+  const dx = hx - oldX;
+  const dz = hz - oldZ;
+  const roomHalf = hall.roomHalf;
+  const pointIsInside = (point, padding = 0) => point &&
+    Math.abs(point.x - oldX) <= roomHalf + padding &&
+    Math.abs(point.z - oldZ) <= roomHalf + padding;
+  const movePoint = point => {
+    if (pointIsInside(point, 1.5)) {
+      point.x += dx;
+      point.z += dz;
+    }
+  };
+
+  // Не оставляем игрока и маршрут коляски в старых координатах комнаты.
+  if (pointIsInside(camera.position)) {
+    camera.position.x += dx;
+    camera.position.z += dz;
+    if (sittingAnchor) {
+      sittingAnchor.x += dx;
+      sittingAnchor.z += dz;
+    }
+  }
+  if (pointIsInside(chair.position)) {
+    chair.position.x += dx;
+    chair.position.z += dz;
+  }
+  movePoint(wheelchairState.target);
+  movePoint(wheelchairState.finalTarget);
+  for (const routePoint of wheelchairState.path) movePoint(routePoint);
 
   hall.row = cell.row;
   hall.col = cell.col;
