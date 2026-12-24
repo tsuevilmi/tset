@@ -1450,10 +1450,11 @@ async function checkCatalogUpdates() {
         showCatalogReloadNotice('Кинополку нужно расширить — нажмите, чтобы обновить галерею');
         continue;
       }
-      const target = getQueuedMovieTarget(index, queuedPerRow);
-      queuedPerRow[row]++;
+      const target = getQueuedMovieTarget(index);
+      pendingMovieCounts[row]++;
       knownMovieKeys.add(key);
       builders.enqueue(target, () => {
+        pendingMovieCounts[row] = Math.max(0, pendingMovieCounts[row] - 1);
         const placedIndex = MOVIES.length;
         MOVIES.push(movie);
         createMovieReel(movie, placedIndex, true);
