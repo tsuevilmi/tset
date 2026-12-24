@@ -4304,7 +4304,8 @@ function updateMovement(dt) {
     }
   }
 
-  const isRunning = !flyMode && (isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight']));
+  // Shift ускоряет как ходьбу, так и полёт. Снижение в полёте назначено на Control.
+  const isRunning = isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight']);
   const runMultiplier = isRunning ? 2.0 : 1.0;
   
   const baseSpeed = flyMode ? 10 : (isSitting ? 2.5 : 4.5);
