@@ -1352,6 +1352,7 @@ function createMovieReel(movie, index, dynamic = false) {
 // changing the cinema room dimensions while players are inside it.
 for (let row = 0; row < 3; row++) {
   movieRowCounts[row] = Math.max(0, Math.min(CINEMA_COLS, MOVIES.length - row * CINEMA_COLS));
+  if (row >= CINEMA_ROWS) continue;
   const count = Math.max(1, movieRowCounts[row]);
   const firstX = movieRowCounts[row] > 0
     ? CINEMA_CENTER_X - ((movieRowCounts[row] - 1) * rackPitch) / 2
