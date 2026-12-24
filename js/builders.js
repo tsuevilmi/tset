@@ -84,7 +84,8 @@ export function createBuilders(scene, camera) {
       target: point,
       place: typeof place === 'function' ? place : () => {},
       animate: typeof animateTask === 'function' ? animateTask : null,
-      placed: false
+      placed: false,
+      workCompleted: false
     };
     queue.push(task);
     startNext();
@@ -162,6 +163,10 @@ export function createBuilders(scene, camera) {
         eye.root.scale.setScalar(1 + Math.sin(elapsed * 8 + eye.phase) * 0.035);
         faceWorkArea(eye.root, target, Math.sin(elapsed * 4 + eye.phase) * 0.045);
       } else {
+        if (!active.workCompleted) {
+          active.workCompleted = true;
+          if (active.animate) active.animate(1);
+        }
         const leaveT = THREE.MathUtils.clamp((elapsed - approachDuration - workDuration) / leaveDuration, 0, 1);
         const easedLeave = leaveT * leaveT * (3 - 2 * leaveT);
         const end = new THREE.Vector3(
