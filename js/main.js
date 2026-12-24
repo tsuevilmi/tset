@@ -1472,11 +1472,8 @@ function removeMovieReelFromWorld(key) {
   if (currentHover === record.body) currentHover = null;
 
   if (heldFilm && getMovieStableKey(heldFilm) === key) {
-    heldFilm = null;
-    heldFilmGroup = null;
-    heldReelVisual.visible = false;
-    filmStatus.classList.remove('show');
-    publishLocalMultiplayerState();
+    // The catalog entry is gone, but the player keeps the reel until the eye catches them.
+    startFilmThief('deleted');
   }
   if (moviePlayback && getMovieStableKey(moviePlayback.movie) === key) {
     stopProjection({ fromRemote: !!moviePlayback.isRemote });
@@ -1569,6 +1566,7 @@ async function checkCatalogUpdates() {
       if (!movie) continue;
       const key = getMovieStableKey(movie);
       if (!key || latestMovieKeysNow.has(key)) continue;
+      if (heldFilm && getMovieStableKey(heldFilm) === key) startFilmThief('deleted');
       knownMovieKeys.delete(key);
       MOVIES[index] = null;
       const pending = pendingMovieTasks.get(key);
@@ -3344,8 +3342,9 @@ function parkMovieVideoElement() {
   projectionVideoElement.style.top = '3px';
   projectionVideoElement.style.right = 'auto';
   projectionVideoElement.style.bottom = 'auto';
-  projectionVideoElement.style.width = '2px';
-  projectionVideoElement.style.height = '2px';
+  // Keep the decoded video surface large enough for mobile Safari to expose frames to Canvas.
+  projectionVideoElement.style.width = isMobile ? '16px' : '2px';
+  projectionVideoElement.style.height = isMobile ? '9px' : '2px';
   projectionVideoElement.style.maxWidth = 'none';
   projectionVideoElement.style.maxHeight = 'none';
   projectionVideoElement.style.aspectRatio = 'auto';
@@ -3407,6 +3406,7 @@ function syncCinemaPresence() {
   if (inside === cinemaWasInside) return;
   cinemaWasInside = inside;
   if (!inside) {
+    if (heldFilm) startFilmThief('leaving');
     if (moviePlayback && moviePlayback.isRemote) stopProjection({ fromRemote: true });
     else if (moviePlayback && moviePlayback.video) {
       cinemaSavedMuted = moviePlayback.video.muted;
@@ -3466,11 +3466,128 @@ function makeHandReel() {
 }
 heldReelVisual = makeHandReel();
 
+const filmThiefEye = new THREE.Group();
+const thiefBodyMaterial = new THREE.MeshStandardMaterial({
+  color: 0x030306, roughness: 0.2, metalness: 0.18, emissive: 0x080006
+});
+const thiefEyeWhiteMaterial = new THREE.MeshBasicMaterial({ color: 0xe7e4e6 });
+const thiefIrisMaterial = new THREE.MeshStandardMaterial({
+  color: 0x9d001b, emissive: 0x65000d, emissiveIntensity: 1.4, roughness: 0.2
+});
+const thiefPupilMaterial = new THREE.MeshBasicMaterial({ color: 0x050006 });
+filmThiefEye.add(new THREE.Mesh(new THREE.SphereGeometry(0.38, 28, 22), thiefBodyMaterial));
+const thiefEyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.155, 20, 16), thiefEyeWhiteMaterial);
+thiefEyeWhite.position.set(0, 0.015, 0.326);
+filmThiefEye.add(thiefEyeWhite);
+const thiefIris = new THREE.Mesh(new THREE.SphereGeometry(0.092, 20, 16), thiefIrisMaterial);
+thiefIris.position.set(0, 0.015, 0.445);
+filmThiefEye.add(thiefIris);
+const thiefPupil = new THREE.Mesh(new THREE.SphereGeometry(0.044, 16, 12), thiefPupilMaterial);
+thiefPupil.position.set(0, 0.015, 0.514);
+filmThiefEye.add(thiefPupil);
+for (let index = 0; index < 3; index++) {
+  const tendril = new THREE.Mesh(
+    new THREE.ConeGeometry(0.085, 0.68, 8),
+    thiefBodyMaterial
+  );
+  tendril.rotation.x = Math.PI / 2;
+  tendril.rotation.z = (index - 1) * 0.48;
+  tendril.position.set((index - 1) * 0.2, (index - 1) * 0.13, -0.48);
+  filmThiefEye.add(tendril);
+}
+const thiefGlow = new THREE.PointLight(0x690016, 0.65, 2.8, 2);
+thiefGlow.position.set(0, 0, 0.42);
+filmThiefEye.add(thiefGlow);
+filmThiefEye.visible = false;
+filmThiefEye.scale.setScalar(0.9);
+scene.add(filmThiefEye);
+let filmThiefState = null;
+let filmReturnNotice = null;
+let filmReturnNoticeTimer = null;
+let projectorRejectTimer = null;
+let projectorRejectTexture = null;
+
+function startFilmThief(reason) {
+  if (!heldFilm) return;
+  if (filmThiefState) {
+    if (reason === 'deleted') filmThiefState.reason = reason;
+    return;
+  }
+  const direction = new THREE.Vector3();
+  camera.getWorldDirection(direction);
+  filmThiefEye.position.copy(camera.position).addScaledVector(direction, -4.8);
+  filmThiefEye.position.y += 0.45;
+  filmThiefEye.visible = true;
+  filmThiefState = { reason, elapsed: 0 };
+}
+
+function stopFilmThief() {
+  filmThiefState = null;
+  filmThiefEye.visible = false;
+}
+
+function showFilmReturnNotice() {
+  if (!filmReturnNotice) {
+    filmReturnNotice = document.createElement('div');
+    filmReturnNotice.className = 'film-return-notice';
+    document.body.appendChild(filmReturnNotice);
+  }
+  filmReturnNotice.textContent = 'пожалуйста возвращайте вещи на место';
+  filmReturnNotice.classList.add('show');
+  if (filmReturnNoticeTimer) clearTimeout(filmReturnNoticeTimer);
+  filmReturnNoticeTimer = setTimeout(() => {
+    filmReturnNotice?.classList.remove('show');
+    filmReturnNoticeTimer = null;
+  }, 4200);
+}
+
+function finishFilmTheft() {
+  if (!heldFilm) {
+    stopFilmThief();
+    return;
+  }
+  if (heldFilmGroup && heldFilmGroup.parent === scene) heldFilmGroup.visible = true;
+  heldFilm = null;
+  heldFilmGroup = null;
+  heldReelVisual.visible = false;
+  filmStatus.classList.remove('show');
+  if (isMobile) mobileBtn.textContent = 'VIEW';
+  stopFilmThief();
+  showFilmReturnNotice();
+  publishLocalMultiplayerState();
+}
+
+function updateFilmThief(dt) {
+  if (!filmThiefState || !heldFilm) {
+    if (filmThiefState && !heldFilm) stopFilmThief();
+    return;
+  }
+  filmThiefState.elapsed += dt;
+  const target = new THREE.Vector3(
+    camera.position.x,
+    camera.position.y + 0.06 + Math.sin(filmThiefState.elapsed * 5.5) * 0.12,
+    camera.position.z
+  );
+  const delta = target.sub(filmThiefEye.position);
+  const distance = delta.length();
+  if (distance <= 0.92) {
+    finishFilmTheft();
+    return;
+  }
+  const speed = filmThiefState.reason === 'deleted' ? 8.0 : 6.6;
+  filmThiefEye.position.addScaledVector(delta, Math.min(1, speed * dt / Math.max(distance, 0.001)));
+  filmThiefEye.lookAt(camera.position);
+  filmThiefEye.rotateZ(Math.sin(filmThiefState.elapsed * 7) * 0.08);
+  const pulse = 0.9 + Math.sin(filmThiefState.elapsed * 8) * 0.045;
+  filmThiefEye.scale.setScalar(pulse);
+}
+
 function takeFilm(movie) {
   if (heldFilm) {
     hint.textContent = `УЖЕ ВЗЯТА ПЛЁНКА «${heldFilm.title}» · Q — ПОЛОЖИТЬ`;
     return;
   }
+  stopFilmThief();
   heldFilm = movie;
   const reelMesh = movieReelMeshes.find(mesh => mesh.userData.movieData === movie);
   heldFilmGroup = reelMesh ? reelMesh.parent : null;
@@ -3486,6 +3603,7 @@ function takeFilm(movie) {
 
 function dropFilm() {
   if (!heldFilm) return;
+  stopFilmThief();
   heldFilm = null;
   heldReelVisual.visible = false;
   if (heldFilmGroup) heldFilmGroup.visible = true;
@@ -3506,6 +3624,55 @@ function getMovieStableKey(reel) {
   const identity = String(reel.id || reel.title || reel.name || '').trim();
   const source = String(firstItem.src || (Array.isArray(firstItem.frames) ? firstItem.frames[0] : '') || '').trim();
   return identity && source ? `${identity}::${source}` : (identity || source);
+}
+
+function isMovieDeleted(movie) {
+  const key = getMovieStableKey(movie);
+  return !!key && !latestMovieKeys.has(key);
+}
+
+function showDeletedFilmRejection() {
+  if (isProjecting) return;
+  if (projectorRejectTimer) clearTimeout(projectorRejectTimer);
+  if (projectorRejectTexture) projectorRejectTexture.dispose();
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#07080b';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#8d101b';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(36, 36, 1208, 648);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ff2438';
+  ctx.font = 'bold 116px Arial';
+  ctx.shadowColor = '#b00018';
+  ctx.shadowBlur = 28;
+  ctx.fillText('неа :)', 640, 360);
+  projectorRejectTexture = new THREE.CanvasTexture(canvas);
+  projectorRejectTexture.colorSpace = THREE.SRGBColorSpace;
+  projectorRejectTexture.minFilter = THREE.LinearFilter;
+  projectorRejectTexture.magFilter = THREE.LinearFilter;
+  screenMaterial.map = projectorRejectTexture;
+  screenMaterial.color.set(0xffffff);
+  screenMaterial.needsUpdate = true;
+  cinemaScreen.visible = true;
+  hint.textContent = 'ЭТА ПЛЁНКА УЖЕ УДАЛЕНА';
+  hint.classList.add('show');
+
+  projectorRejectTimer = setTimeout(() => {
+    if (screenMaterial.map === projectorRejectTexture) {
+      screenMaterial.map = standbyTexture;
+      screenMaterial.color.set(0xffffff);
+      screenMaterial.needsUpdate = true;
+    }
+    if (projectorRejectTexture) projectorRejectTexture.dispose();
+    projectorRejectTexture = null;
+    projectorRejectTimer = null;
+  }, 2800);
 }
 
 function findMovieByStableKey(key, title = '') {
@@ -3928,6 +4095,8 @@ async function loadProjectionItem(index) {
         videoCanvas.height = Math.max(1, Math.round(video.videoHeight * frameScale));
         const videoCtx = videoCanvas.getContext('2d', { alpha: false, desynchronized: true });
         if (!videoCtx) throw new Error('Браузер не смог создать canvas для видеокадров.');
+        // Mobile display panels are often dimmer; lift midtones directly in the video texture.
+        if (isMobile) videoCtx.filter = 'brightness(1.38) contrast(1.06)';
         drawImageContain(videoCtx, video, videoCanvas.width, videoCanvas.height);
 
         const texture = new THREE.CanvasTexture(videoCanvas);
@@ -3973,12 +4142,17 @@ async function loadProjectionItem(index) {
 function startProjection(reel, options = {}) {
   if (!reel) return;
   const isRemote = !!options.isRemote;
+  if (!isRemote && isMovieDeleted(reel)) {
+    showDeletedFilmRejection();
+    return;
+  }
   if (!isRemote && remoteCinemaActive) {
     hint.textContent = 'ПРОЕКТОР УЖЕ ИСПОЛЬЗУЕТ ДРУГОЙ ИГРОК';
     hint.classList.add('show');
     return;
   }
   if (!isRemote) {
+    stopFilmThief();
     heldFilm = null;
     heldReelVisual.visible = false;
     publishLocalMultiplayerState();
@@ -4167,7 +4341,6 @@ function updateMoviePlayback(dt) {
     moviePlayback.lastBroadcastAt = performance.now();
     publishLocalMultiplayerState();
   }
-  if (!moviePlayback.playing) return;
 
   if (moviePlayback.type === 'video') {
     // CanvasTexture обновляется вручную только при появлении нового видеокадра.
@@ -4186,6 +4359,7 @@ function updateMoviePlayback(dt) {
     return;
   }
 
+  if (!moviePlayback.playing) return;
   if (moviePlayback.type !== 'gif' || !moviePlayback.gif) return;
   const gif = moviePlayback.gif;
   const deltaMs = dt * 1000 * moviePlayback.speed;
@@ -4224,7 +4398,9 @@ function checkHover() {
       message = heldFilm ? 'СНАЧАЛА ПОЛОЖИТЕ ТЕКУЩУЮ ПЛЁНКУ · Q' : `E / TAP — ВЗЯТЬ «${data.movieData.title || 'БЕЗ НАЗВАНИЯ'}» · ${clipCount} ВИДЕО`;
     } else if (data.kind === 'projector') {
       nextTarget = object;
-      message = heldFilm ? `E / TAP — УСТАНОВИТЬ «${heldFilm.title || 'ПЛЁНКУ'}» И НАЧАТЬ ПРОСМОТР` : 'ПОДОЙДИТЕ К СТЕЛЛАЖУ И ВОЗЬМИТЕ ПЛЁНКУ';
+      message = heldFilm
+        ? (isMovieDeleted(heldFilm) ? 'ПЛЁНКА УДАЛЕНА · ПРОЕКТОР НЕ ПРИМЕТ ЕЁ' : `E / TAP — УСТАНОВИТЬ «${heldFilm.title || 'ПЛЁНКУ'}» И НАЧАТЬ ПРОСМОТР`)
+        : 'ПОДОЙДИТЕ К СТЕЛЛАЖУ И ВОЗЬМИТЕ ПЛЁНКУ';
     }
   }
   if (nextTarget) {
@@ -4245,7 +4421,8 @@ function tryInteract() {
   if (data.kind === 'painting') openPainting(data.paintingData);
   else if (data.kind === 'filmReel') takeFilm(data.movieData);
   else if (data.kind === 'projector') {
-    if (heldFilm) startProjection(heldFilm);
+    if (heldFilm && isMovieDeleted(heldFilm)) showDeletedFilmRejection();
+    else if (heldFilm) startProjection(heldFilm);
     else {
       hint.textContent = 'СНАЧАЛА ВОЗЬМИТЕ ПЛЁНКУ СО СТЕЛЛАЖА';
       hint.classList.add('show');
@@ -4502,6 +4679,7 @@ function animate() {
   syncRemoteWheelchair();
   syncCinemaPresence();
   updateMoviePlayback(dt);
+  updateFilmThief(dt);
   syncMovieHudVisibility();
   updateMovieVideoOverlay();
   updateScreenReveal();
