@@ -31,7 +31,7 @@ const isLowPowerDevice =
 const MAX_RENDER_PIXEL_RATIO = isMobile
   ? (isLowPowerDevice ? 1.25 : 1.6)
   : (isLowPowerDevice ? 1.25 : 1.5);
-const MIN_MOBILE_PIXEL_RATIO = Math.min(MAX_RENDER_PIXEL_RATIO, 1.2);
+const MIN_MOBILE_PIXEL_RATIO = Math.min(MAX_RENDER_PIXEL_RATIO, isLowPowerDevice ? 0.85 : 1.0);
 if (isMobile) document.body.classList.add('mobile');
 
 // Mobile browsers allow true immersive mode only after a user gesture.
@@ -3517,22 +3517,25 @@ const thiefAuraMaterial = new THREE.SpriteMaterial({
   toneMapped: false
 });
 
-function createPursuerEye() {
+function createPursuerEye(lightweight = isMobile) {
   const root = new THREE.Group();
   root.add(new THREE.Mesh(thiefCubeGeometry, thiefCubeMaterial));
-  root.add(new THREE.LineSegments(thiefEdgeGeometry, thiefEdgeMaterial));
+  if (!lightweight) root.add(new THREE.LineSegments(thiefEdgeGeometry, thiefEdgeMaterial));
   const bezel = new THREE.Mesh(thiefBezelGeometry, thiefBezelMaterial);
   bezel.position.set(0, 0, 0.525);
   root.add(bezel);
   const pupil = new THREE.Mesh(thiefPupilGeometry, thiefPupilMaterial);
   pupil.position.set(0, 0, 0.61);
   root.add(pupil);
-  const glint = new THREE.Mesh(thiefGlintGeometry, thiefGlintMaterial);
-  glint.position.set(-0.085, 0.09, 0.69);
-  root.add(glint);
+  if (!lightweight) {
+    const glint = new THREE.Mesh(thiefGlintGeometry, thiefGlintMaterial);
+    glint.position.set(-0.085, 0.09, 0.69);
+    root.add(glint);
+  }
   const aura = new THREE.Sprite(thiefAuraMaterial);
   aura.position.set(0, 0, -0.08);
-  aura.scale.set(2.8, 2.8, 1);
+  const auraSize = isMobile ? 1.85 : 2.8;
+  aura.scale.set(auraSize, auraSize, 1);
   aura.renderOrder = 1001;
   root.add(aura);
   root.scale.setScalar(1);
@@ -3656,7 +3659,10 @@ function syncRemoteFilmThiefEyes(records) {
     while (remote.backups.length < backupStates.length) {
       const helperEye = createPursuerEye();
       scene.add(helperEye);
-      remote.backups.push({ eye: helperEye, target: new THREE.Vector3() });
+      remote.backups.push({
+        eye: helperEye, target: new THREE.Vector3(),
+        mode: 'chasing', elapsed: 0, startScale: 1
+      });
     }
     while (remote.backups.length > backupStates.length) {
       const helper = remote.backups.pop();
@@ -3665,6 +3671,12 @@ function syncRemoteFilmThiefEyes(records) {
     for (let index = 0; index < backupStates.length; index++) {
       const backup = backupStates[index];
       const helper = remote.backups[index];
+      const nextHelperMode = backup.mode === 'vanishing' ? 'vanishing' : 'chasing';
+      if (nextHelperMode !== helper.mode) {
+        helper.mode = nextHelperMode;
+        helper.elapsed = 0;
+        helper.startScale = helper.eye.scale.x || 1;
+      }
       helper.target.set(
         Number(backup.x) || 0,
         Number(backup.y) || 2,
@@ -3706,7 +3718,18 @@ function updateRemoteFilmThiefEyes(dt) {
       const helper = remote.backups[index];
       helper.eye.position.lerp(helper.target, 1 - Math.exp(-dt * 10));
       helper.eye.lookAt(target.x, target.y + 1.05, target.z);
-      helper.eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length + index * 2.2) * 0.1;
+      if (helper.mode === 'vanishing') {
+        helper.elapsed += dt;
+        const progress = THREE.MathUtils.clamp(helper.elapsed / 1.18, 0, 1);
+        helper.eye.rotation.z += dt * (13 + progress * 24);
+        helper.eye.rotation.x += dt * (5 + progress * 7);
+        helper.eye.rotation.y += dt * 4;
+        helper.eye.position.y += dt * (0.9 + progress * 3.5);
+        helper.eye.scale.setScalar(helper.startScale * (1 - progress) * (1 - progress));
+        if (progress >= 1) helper.eye.visible = false;
+      } else {
+        helper.eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length + index * 2.2) * 0.1;
+      }
     }
   }
 }
@@ -3734,7 +3757,7 @@ function regenerateNightmareMaze() {
   // Pac-Man-style connected grid: randomized depth-first carving creates
   // one continuous maze; a few extra links keep each layout replayable.
   const bounds = WHEELCHAIR_GRID_BOUNDS;
-  const tileSize = Math.max(10.5, Math.min(13.5, CELL_SIZE * 0.46));
+  const tileSize = Math.max(12.5, Math.min(16.5, CELL_SIZE * 0.52));
   const columns = Math.max(3, Math.floor((bounds.maxX - bounds.minX) / tileSize));
   const rows = Math.max(3, Math.floor((bounds.maxZ - bounds.minZ) / tileSize));
   const cellW = (bounds.maxX - bounds.minX) / columns;
@@ -3777,24 +3800,103 @@ function regenerateNightmareMaze() {
     cells[indexOf(next.x, next.z)].visited = true;
     stack.push({ x: next.x, z: next.z });
   }
-  // Random loops prevent layouts from becoming a single long dead-end chain.
+  const linkCount = cell => cell.links.reduce((count, linked) => count + (linked ? 1 : 0), 0);
+  const openPassage = (x, z, directionIndex) => {
+    const direction = directions[directionIndex];
+    const nextX = x + direction.dx;
+    const nextZ = z + direction.dz;
+    if (nextX < 0 || nextX >= columns || nextZ < 0 || nextZ >= rows) return;
+    cells[indexOf(x, z)].links[directionIndex] = true;
+    cells[indexOf(nextX, nextZ)].links[direction.opposite] = true;
+  };
+
+  // Frequent extra links make the maze a network of routes, not a chain of dead ends.
   for (let z = 0; z < rows; z++) {
     for (let x = 0; x < columns; x++) {
-      const cell = cells[indexOf(x, z)];
-      if (x + 1 < columns && !cell.links[1] && random() < 0.13) {
-        cell.links[1] = true;
-        cells[indexOf(x + 1, z)].links[3] = true;
+      if (x + 1 < columns && !cells[indexOf(x, z)].links[1] && random() < 0.34) {
+        openPassage(x, z, 1);
       }
-      if (z + 1 < rows && !cell.links[2] && random() < 0.13) {
-        cell.links[2] = true;
-        cells[indexOf(x, z + 1)].links[0] = true;
+      if (z + 1 < rows && !cells[indexOf(x, z)].links[2] && random() < 0.34) {
+        openPassage(x, z, 2);
       }
     }
   }
 
+  // Every cell has at least two exits, so random layouts cannot create sealed dead-end pockets.
+  for (let z = 0; z < rows; z++) {
+    for (let x = 0; x < columns; x++) {
+      const cell = cells[indexOf(x, z)];
+      if (linkCount(cell) >= 2) continue;
+      const candidates = directions.map((direction, dir) => ({
+        direction, dir, x: x + direction.dx, z: z + direction.dz
+      })).filter(next =>
+        next.x >= 0 && next.x < columns &&
+        next.z >= 0 && next.z < rows &&
+        !cell.links[next.dir]
+      );
+      candidates.sort((a, b) =>
+        linkCount(cells[indexOf(a.x, a.z)]) - linkCount(cells[indexOf(b.x, b.z)])
+      );
+      if (candidates.length) openPassage(x, z, candidates[0].dir);
+    }
+  }
+
+  // Carve a 2x2 open plaza around the player's current tile: there is always room to turn and sprint.
+  const playerCellX = THREE.MathUtils.clamp(
+    Math.floor((camera.position.x - bounds.minX) / cellW), 0, columns - 1
+  );
+  const playerCellZ = THREE.MathUtils.clamp(
+    Math.floor((camera.position.z - bounds.minZ) / cellH), 0, rows - 1
+  );
+  const plazaX = THREE.MathUtils.clamp(playerCellX, 0, columns - 2);
+  const plazaZ = THREE.MathUtils.clamp(playerCellZ, 0, rows - 2);
+  openPassage(plazaX, plazaZ, 1);
+  openPassage(plazaX, plazaZ, 2);
+  openPassage(plazaX + 1, plazaZ, 2);
+  openPassage(plazaX, plazaZ + 1, 1);
+
+  const wallThickness = Math.max(0.34, Math.min(0.42, Math.min(cellW, cellH) * 0.035));
   const addWall = (x, z, horizontal, length) => {
-    const wallThickness = 0.28;
     const wallWidth = horizontal ? length : wallThickness;
+    const wallDepth = horizontal ? wallThickness : length;
+    const minX = x - wallWidth / 2, maxX = x + wallWidth / 2;
+    const minZ = z - wallDepth / 2, maxZ = z + wallDepth / 2;
+    const overlaps = (px, pz, radius) => {
+      const nx = THREE.MathUtils.clamp(px, minX, maxX);
+      const nz = THREE.MathUtils.clamp(pz, minZ, maxZ);
+      return Math.hypot(px - nx, pz - nz) < radius;
+    };
+    if (overlaps(camera.position.x, camera.position.z, 2.8) ||
+        (filmThiefEye.visible && overlaps(filmThiefEye.position.x, filmThiefEye.position.z, 2.2))) return;
+    for (const t of [-0.38, 0, 0.38]) {
+      const px = x + (horizontal ? t * length : 0);
+      const pz = z + (horizontal ? 0 : t * length);
+      if (checkCollision(px, pz, 0.34, 0.24)) return;
+    }
+    const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
+    mesh.position.set(x, 1.425, z);
+    mesh.scale.set(wallWidth, 2.85, wallDepth);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    scene.add(mesh);
+    nightmareMazeMeshes.push(mesh);
+    const collider = {
+      minX, maxX, minZ, maxZ, minY: 0, maxY: 2.85, enabled: true
+    };
+    nightmareMazeColliders.push(collider);
+    registerNightmareMazeCollider(collider);
+    const mapWall = { x, z, w: wallWidth, d: wallDepth };
+    mapWalls.push(mapWall);
+    nightmareMazeMapWalls.push(mapWall);
+    nightmareMazeSegments.push({
+      mesh, collider, mapWall, x, z, horizontal, tileSize: Math.min(cellW, cellH),
+      baseLength: length, wallThickness, currentHeight: 2.85,
+      fromHeight: 2.85, targetHeight: 2.85, isOpen: false,
+      transitionStart: 0, transitionDuration: 1500
+    });
+  };
+
+  const wallWidth = horizontal ? length : wallThickness;
     const wallDepth = horizontal ? wallThickness : length;
     const minX = x - wallWidth / 2, maxX = x + wallWidth / 2;
     const minZ = z - wallDepth / 2, maxZ = z + wallDepth / 2;
@@ -3834,8 +3936,9 @@ function regenerateNightmareMaze() {
     });
   };
 
-  const wallLengthX = cellW * 0.92;
-  const wallLengthZ = cellH * 0.92;
+  // Extend each segment so adjacent edges overlap at corners instead of leaving pinholes.
+  const wallLengthX = cellW + wallThickness;
+  const wallLengthZ = cellH + wallThickness;
   // Closed edges between adjacent cells become straight, aligned wall runs.
   for (let z = 0; z < rows; z++) {
     for (let x = 0; x < columns; x++) {
@@ -4289,7 +4392,12 @@ function beginFilmThiefVanish(reason = 'released') {
     stopNightmareMode();
     return;
   }
-  removeNightmareBackupEyes();
+  for (const helper of nightmareBackupEyes) {
+    helper.mode = 'vanishing';
+    helper.vanishElapsed = 0;
+    helper.startScale = helper.eye.scale.x || 1;
+    helper.path.length = 0;
+  }
   filmThiefState.mode = 'vanishing';
   filmThiefState.vanishReason = reason;
   filmThiefState.elapsed = 0;
@@ -4326,7 +4434,10 @@ function moveFilmThiefWithCollision(target, speed, dt) {
 }
 
 function removeNightmareBackupEyes() {
-  for (const helper of nightmareBackupEyes) scene.remove(helper.eye);
+  for (const helper of nightmareBackupEyes) {
+    helper.eye.visible = false;
+    scene.remove(helper.eye);
+  }
   nightmareBackupEyes.length = 0;
 }
 
@@ -4358,7 +4469,10 @@ function chooseNightmareBackupLureTarget(helper, now) {
 
   helper.target.set(chosen.x, camera.position.y + 0.05, chosen.z);
   helper.path = [];
-  helper.pathRefreshAt = 0;
+  // On phones, stagger the expensive A* refreshes so two reinforcements never run it together.
+  helper.pathRefreshAt = isMobile
+    ? now + 1900 + (helper.side > 0 ? 1250 : 0)
+    : 0;
   helper.nextLureAt = now + 4200 + Math.random() * 1800;
 }
 
@@ -4392,10 +4506,14 @@ function summonNightmareBackupEyes(now) {
     const helper = {
       eye, side,
       target: new THREE.Vector3(),
+      waypoint: new THREE.Vector3(),
       path: [],
       pathRefreshAt: 0,
       nextLureAt: now,
-      elapsed: 0
+      elapsed: 0,
+      vanishElapsed: 0,
+      startScale: 1,
+      mode: 'chasing'
     };
     nightmareBackupEyes.push(helper);
     chooseNightmareBackupLureTarget(helper, now + side * 180);
@@ -4405,7 +4523,24 @@ function summonNightmareBackupEyes(now) {
 }
 
 function updateNightmareBackupEyes(dt, now) {
-  for (const helper of nightmareBackupEyes) {
+  for (let index = nightmareBackupEyes.length - 1; index >= 0; index--) {
+    const helper = nightmareBackupEyes[index];
+    if (helper.mode === 'vanishing') {
+      helper.vanishElapsed += dt;
+      const progress = THREE.MathUtils.clamp(helper.vanishElapsed / 1.18, 0, 1);
+      helper.eye.rotation.z += dt * (13 + progress * 24);
+      helper.eye.rotation.x += dt * (5 + progress * 7);
+      helper.eye.rotation.y += dt * 4;
+      helper.eye.position.y += dt * (0.9 + progress * 3.5);
+      helper.eye.scale.setScalar(helper.startScale * (1 - progress) * (1 - progress));
+      if (progress >= 1) {
+        helper.eye.visible = false;
+        scene.remove(helper.eye);
+        nightmareBackupEyes.splice(index, 1);
+      }
+      continue;
+    }
+
     helper.elapsed += dt;
     const distanceToLure = Math.hypot(
       helper.eye.position.x - helper.target.x,
@@ -4417,7 +4552,7 @@ function updateNightmareBackupEyes(dt, now) {
     if (!helper.pathRefreshAt || now >= helper.pathRefreshAt) {
       const route = findWheelchairPath(helper.eye.position, helper.target);
       helper.path = route || [];
-      helper.pathRefreshAt = now + 1800;
+      helper.pathRefreshAt = now + (isMobile ? 5600 + (helper.side > 0 ? 1200 : 0) : 1800);
     }
     while (helper.path.length &&
         Math.hypot(
@@ -4428,9 +4563,9 @@ function updateNightmareBackupEyes(dt, now) {
     }
     const routePoint = helper.path[0];
     const destination = routePoint
-      ? new THREE.Vector3(routePoint.x, helper.target.y, routePoint.z)
+      ? helper.waypoint.set(routePoint.x, helper.target.y, routePoint.z)
       : helper.target;
-    moveEyeWithCollision(helper.eye, destination, 3.25, dt);
+    moveEyeWithCollision(helper.eye, destination, isMobile ? 2.8 : 3.25, dt);
     helper.eye.lookAt(camera.position);
     helper.eye.rotation.z = Math.sin(helper.elapsed * 5.2 + helper.side) * 0.1;
     helper.eye.scale.setScalar(0.98 + Math.sin(helper.elapsed * 5.5) * 0.025);
@@ -4457,67 +4592,100 @@ function playNightmareJumpscareSound() {
   if (!context) return;
   context.resume().catch(() => {});
   const now = context.currentTime;
+  const compressor = context.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-22, now);
+  compressor.knee.setValueAtTime(16, now);
+  compressor.ratio.setValueAtTime(12, now);
+  compressor.attack.setValueAtTime(0.003, now);
+  compressor.release.setValueAtTime(0.18, now);
+
   const master = context.createGain();
   master.gain.setValueAtTime(0.0001, now);
-  master.gain.exponentialRampToValueAtTime(0.9, now + 0.018);
-  master.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
-  master.connect(context.destination);
+  master.gain.exponentialRampToValueAtTime(0.82, now + 0.012);
+  master.gain.exponentialRampToValueAtTime(0.0001, now + 1.42);
+  master.connect(compressor);
+  compressor.connect(context.destination);
 
-  const screech = context.createOscillator();
-  const screechGain = context.createGain();
-  screech.type = 'sawtooth';
-  screech.frequency.setValueAtTime(1380, now);
-  screech.frequency.exponentialRampToValueAtTime(118, now + 0.78);
-  screechGain.gain.setValueAtTime(0.68, now);
-  screechGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.12);
-  screech.connect(screechGain);
-  screechGain.connect(master);
-  screech.start(now);
-  screech.stop(now + 0.9);
+  const shaper = context.createWaveShaper();
+  const curve = new Float32Array(1024);
+  const drive = 34;
+  for (let index = 0; index < curve.length; index++) {
+    const x = index * 2 / (curve.length - 1) - 1;
+    curve[index] = (1 + drive) * x / (1 + drive * Math.abs(x));
+  }
+  shaper.curve = curve;
+  shaper.oversample = '2x';
+
+  const scream = context.createOscillator();
+  const screamGain = context.createGain();
+  scream.type = 'sawtooth';
+  scream.frequency.setValueAtTime(1120, now);
+  scream.frequency.exponentialRampToValueAtTime(175, now + 0.72);
+  scream.frequency.linearRampToValueAtTime(390, now + 1.18);
+  scream.detune.setValueAtTime(-17, now);
+  screamGain.gain.setValueAtTime(0.0001, now);
+  screamGain.gain.exponentialRampToValueAtTime(0.46, now + 0.025);
+  screamGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.28);
+  scream.connect(screamGain);
+  screamGain.connect(shaper);
+  shaper.connect(master);
+  scream.start(now);
+  scream.stop(now + 1.32);
+
+  const growl = context.createOscillator();
+  const growlGain = context.createGain();
+  growl.type = 'square';
+  growl.frequency.setValueAtTime(185, now);
+  growl.frequency.exponentialRampToValueAtTime(62, now + 0.92);
+  growl.detune.setValueAtTime(11, now);
+  growlGain.gain.setValueAtTime(0.22, now);
+  growlGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+  growl.connect(growlGain);
+  growlGain.connect(master);
+  growl.start(now);
+  growl.stop(now + 1.08);
 
   const impact = context.createOscillator();
   const impactGain = context.createGain();
-  impact.type = 'triangle';
-  impact.frequency.setValueAtTime(92, now);
-  impact.frequency.exponentialRampToValueAtTime(28, now + 0.62);
-  impactGain.gain.setValueAtTime(0.58, now);
-  impactGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.98);
+  impact.type = 'sine';
+  impact.frequency.setValueAtTime(72, now);
+  impact.frequency.exponentialRampToValueAtTime(29, now + 0.48);
+  impactGain.gain.setValueAtTime(0.78, now);
+  impactGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
   impact.connect(impactGain);
   impactGain.connect(master);
   impact.start(now);
-  impact.stop(now + 1.0);
+  impact.stop(now + 0.76);
 
-  // A short filtered noise burst adds the harsh, static-like horror sting.
-  const noiseBuffer = context.createBuffer(1, Math.floor(context.sampleRate * 0.72), context.sampleRate);
+  const noiseBuffer = context.createBuffer(1, Math.floor(context.sampleRate * 1.12), context.sampleRate);
   const noiseData = noiseBuffer.getChannelData(0);
   for (let index = 0; index < noiseData.length; index++) {
-    noiseData[index] = (Math.random() * 2 - 1) * (1 - index / noiseData.length);
+    noiseData[index] = (Math.random() * 2 - 1) * Math.pow(1 - index / noiseData.length, 1.35);
   }
   const noiseSource = context.createBufferSource();
   const noiseFilter = context.createBiquadFilter();
   const noiseGain = context.createGain();
   noiseSource.buffer = noiseBuffer;
   noiseFilter.type = 'bandpass';
-  noiseFilter.frequency.setValueAtTime(1850, now);
-  noiseFilter.frequency.exponentialRampToValueAtTime(360, now + 0.62);
-  noiseFilter.Q.value = 0.8;
+  noiseFilter.frequency.setValueAtTime(2600, now);
+  noiseFilter.frequency.exponentialRampToValueAtTime(520, now + 0.92);
+  noiseFilter.Q.value = 0.72;
   noiseGain.gain.setValueAtTime(0.0001, now);
-  noiseGain.gain.exponentialRampToValueAtTime(0.38, now + 0.025);
-  noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+  noiseGain.gain.exponentialRampToValueAtTime(0.5, now + 0.018);
+  noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.08);
   noiseSource.connect(noiseFilter);
   noiseFilter.connect(noiseGain);
   noiseGain.connect(master);
   noiseSource.start(now);
-  noiseSource.stop(now + 0.72);
-  window.setTimeout(() => {
-    try { master.disconnect(); } catch (_) {}
-    try { screech.disconnect(); } catch (_) {}
-    try { impact.disconnect(); } catch (_) {}
-    try { noiseSource.disconnect(); } catch (_) {}
-    try { noiseFilter.disconnect(); } catch (_) {}
-  }, 1450);
-}
+  noiseSource.stop(now + 1.12);
 
+  window.setTimeout(() => {
+    [master, compressor, shaper, scream, screamGain, growl, growlGain,
+      impact, impactGain, noiseSource, noiseFilter, noiseGain].forEach(node => {
+      try { node.disconnect(); } catch (_) {}
+    });
+  }, 1550);
+}
 function triggerNightmareJumpscare() {
   if (!nightmareJumpscareElement) return;
   if (nightmareJumpscareTimer) window.clearTimeout(nightmareJumpscareTimer);
@@ -4528,7 +4696,7 @@ function triggerNightmareJumpscare() {
   nightmareJumpscareTimer = window.setTimeout(() => {
     nightmareJumpscareElement.classList.remove('active');
     nightmareJumpscareTimer = null;
-  }, 1180);
+  }, 1450);
 }
 
 function finishFilmTheft() {
@@ -4674,7 +4842,9 @@ function updateFilmThief(dt) {
     filmThiefEye.rotation.y += dt * 4;
     filmThiefEye.position.y += dt * (0.8 + progress * 3.8);
     filmThiefEye.scale.setScalar(filmThiefState.startScale * (1 - progress) * (1 - progress));
+    updateNightmareBackupEyes(dt, performance.now());
     if (filmThiefState.elapsed >= 1.25) {
+      removeNightmareBackupEyes();
       filmThiefState = null;
       filmThiefEye.visible = false;
       publishLocalMultiplayerState();
@@ -4735,7 +4905,9 @@ function updateFilmThief(dt) {
     // receiving live coordinates through walls.
     const route = findWheelchairPath(filmThiefEye.position, destination);
     filmThiefState.path = route || [];
-    filmThiefState.pathRefreshAt = now + (filmThiefState.mode === 'searching' ? 1650 : 1250);
+    filmThiefState.pathRefreshAt = now + (isMobile
+      ? (filmThiefState.mode === 'searching' ? 3200 : 2400)
+      : (filmThiefState.mode === 'searching' ? 1650 : 1250));
   }
   while (filmThiefState.path.length &&
       Math.hypot(
@@ -4784,7 +4956,7 @@ function takeFilm(movie) {
 function dropFilm() {
   if (!heldFilm) return;
   const droppedFilmWasDeleted = isMovieDeleted(heldFilm);
-  const wasBeingChased = !!filmThiefState && filmThiefState.mode === 'chasing';
+  const thiefWasActive = !!filmThiefState;
   heldFilm = null;
   heldReelVisual.visible = false;
   if (heldFilmGroup && !droppedFilmWasDeleted && heldFilmGroup.parent === scene) heldFilmGroup.visible = true;
@@ -4792,7 +4964,7 @@ function dropFilm() {
   filmStatus.classList.remove('show');
   hint.textContent = 'ПЛЁНКА ПОЛОЖЕНА ОБРАТНО';
   if (isMobile) mobileBtn.textContent = 'VIEW';
-  if (wasBeingChased) beginFilmThiefVanish('dropped');
+  if (thiefWasActive) beginFilmThiefVanish('dropped');
   else stopFilmThief();
   publishLocalMultiplayerState();
 }
@@ -5826,7 +5998,8 @@ const multiplayerSystem = createMultiplayerSystem({
       backupEyes: nightmareBackupEyes.map(helper => ({
         x: helper.eye.position.x,
         y: helper.eye.position.y,
-        z: helper.eye.position.z
+        z: helper.eye.position.z,
+        mode: helper.mode || 'chasing'
       }))
     } : null,
     nightmare: !!(filmThiefState && filmThiefState.mode !== 'vanishing'),
