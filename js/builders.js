@@ -1,57 +1,138 @@
 import * as THREE from 'three';
 
-// Lightweight decorative builders. Targets are supplied by the cinema layout.
-export function createBuilders(scene, target) {
-  const dark = new THREE.MeshStandardMaterial({ color: 0x101014 });
-  const red = new THREE.MeshBasicMaterial({ color: 0xff2020 });
-  const helmet = new THREE.MeshStandardMaterial({ color: 0xf1b832 });
-  const clothes = new THREE.MeshStandardMaterial({ color: 0x596b79 });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc3a087 });
-  const box = (parent, w, h, d, mat, x, y, z) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.position.set(x, y, z); parent.add(mesh); return mesh;
-  };
-  const people = [];
-  for (let i = 0; i < 3; i++) {
+// Three floating black eyes with red pupils. They exist in the scene but remain
+// invisible until a newly added exhibit gives them a placement task.
+export function createBuilders(scene, camera) {
+  const eyeGeometry = new THREE.SphereGeometry(0.32, 24, 18);
+  const black = new THREE.MeshPhysicalMaterial({
+    color: 0x030305, roughness: 0.24, metalness: 0.12, clearcoat: 0.9
+  });
+  const red = new THREE.MeshBasicMaterial({ color: 0xff1717 });
+  const pupil = new THREE.MeshBasicMaterial({ color: 0x180000 });
+  const eyes = [];
+
+  for (let index = 0; index < 3; index++) {
     const root = new THREE.Group();
-    box(root, .42, .62, .25, clothes, 0, 1.05, 0);
-    box(root, .35, .35, .3, skin, 0, 1.55, 0);
-    box(root, .47, .12, .4, helmet, 0, 1.77, 0);
-    box(root, .34, .12, .3, helmet, 0, 1.86, 0);
-    for (const x of [-.09, .09]) {
-      box(root, .12, .12, .04, dark, x, 1.58, .16);
-      box(root, .045, .045, .02, red, x, 1.58, .19);
-    }
-    const legs = [-.12, .12].map(x => {
-      const pivot = new THREE.Group(); pivot.position.set(x, .76, 0);
-      box(pivot, .15, .7, .17, dark, 0, -.35, 0); root.add(pivot); return pivot;
-    });
-    const arms = [-.29, .29].map(x => {
-      const pivot = new THREE.Group(); pivot.position.set(x, 1.3, 0);
-      box(pivot, .13, .52, .16, clothes, 0, -.25, 0); root.add(pivot); return pivot;
-    });
-    root.position.set(target.x + (i - 1) * 1.1, 0, target.z + 2.5);
+    const eyeball = new THREE.Mesh(eyeGeometry, black);
+    root.add(eyeball);
+
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 14), red);
+    iris.position.set(0, 0, 0.275);
+    root.add(iris);
+
+    const center = new THREE.Mesh(new THREE.SphereGeometry(0.067, 16, 12), pupil);
+    center.position.set(0, 0, 0.397);
+    root.add(center);
+
+    const glint = new THREE.Mesh(
+      new THREE.SphereGeometry(0.025, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffa0a0 })
+    );
+    glint.position.set(-0.045, 0.055, 0.415);
+    root.add(glint);
+
+    root.visible = false;
     scene.add(root);
-    people.push({ root, legs, arms, phase: i * 2, home: root.position.clone() });
+    eyes.push({ root, phase: index * (Math.PI * 2 / 3), home: new THREE.Vector3() });
   }
-  let remaining = 0;
-  return {
-    notify() { remaining = 8; },
-    update(dt) {
-      if (remaining <= 0) return;
-      remaining = Math.max(0, remaining - dt);
-      for (let i = 0; i < people.length; i++) {
-        const p = people[i], t = 8 - remaining;
-        const approach = Math.min(1, t / 2);
-        const retreat = Math.max(0, (t - 6) / 2);
-        const amount = approach * (1 - retreat);
-        p.root.position.copy(p.home);
-        p.root.position.z -= amount * 1.7;
-        p.root.rotation.y = Math.PI;
-        const step = Math.sin(t * 9 + p.phase) * .35 * ((t < 2 || t > 6) ? 1 : 0);
-        p.legs[0].rotation.x = step; p.legs[1].rotation.x = -step;
-        p.arms[0].rotation.x = p.arms[1].rotation.x = t >= 2 && t <= 6 ? -1.1 : 0;
+
+  const queue = [];
+  let active = null;
+  let elapsed = 0;
+
+  function startNext() {
+    if (active || !queue.length) return;
+    active = queue.shift();
+    elapsed = 0;
+    const target = active.target;
+    eyes.forEach((eye, index) => {
+      const angle = eye.phase;
+      eye.home.set(
+        target.x + Math.cos(angle) * 0.48,
+        target.y + 0.32 + (index === 1 ? 0.18 : 0),
+        target.z + Math.sin(angle) * 0.48
+      );
+      eye.root.position.set(
+        target.x + Math.cos(angle) * 2.1,
+        target.y + 1.8 + index * 0.22,
+        target.z + Math.sin(angle) * 2.1
+      );
+      eye.root.visible = true;
+      eye.root.scale.setScalar(0.05);
+    });
+  }
+
+  function enqueue(target, place) {
+    const point = target && target.isVector3
+      ? target.clone()
+      : new THREE.Vector3(Number(target?.x) || 0, Number(target?.y) || 0, Number(target?.z) || 0);
+    queue.push({ target: point, place: typeof place === 'function' ? place : () => {}, placed: false });
+    startNext();
+  }
+
+  function update(dt) {
+    if (!active) startNext();
+    if (!active) return;
+
+    elapsed += Math.min(dt, 0.1);
+    const approachDuration = 1.7;
+    const workDuration = 2.6;
+    const leaveDuration = 1.2;
+    const total = approachDuration + workDuration + leaveDuration;
+    const target = active.target;
+
+    eyes.forEach((eye, index) => {
+      const t = Math.min(1, elapsed / approachDuration);
+      const eased = t * t * (3 - 2 * t);
+      const hover = Math.sin(elapsed * 5 + eye.phase) * 0.055;
+      const destination = eye.home.clone();
+      const start = new THREE.Vector3(
+        target.x + Math.cos(eye.phase) * 2.1,
+        target.y + 1.8 + index * 0.22,
+        target.z + Math.sin(eye.phase) * 2.1
+      );
+
+      if (elapsed <= approachDuration) {
+        eye.root.position.lerpVectors(start, destination, eased);
+        eye.root.scale.setScalar(0.05 + 0.95 * eased);
+      } else if (elapsed <= approachDuration + workDuration) {
+        const orbit = elapsed * 1.15 + eye.phase;
+        eye.root.position.set(
+          target.x + Math.cos(orbit) * 0.48,
+          target.y + 0.32 + hover,
+          target.z + Math.sin(orbit) * 0.48
+        );
+        eye.root.scale.setScalar(1 + Math.sin(elapsed * 8 + eye.phase) * 0.06);
+        eye.root.rotation.z = Math.sin(elapsed * 4 + eye.phase) * 0.12;
+      } else {
+        const leaveT = THREE.MathUtils.clamp((elapsed - approachDuration - workDuration) / leaveDuration, 0, 1);
+        const easedLeave = leaveT * leaveT * (3 - 2 * leaveT);
+        const end = new THREE.Vector3(
+          target.x + Math.cos(eye.phase) * 2.1,
+          target.y + 1.8 + index * 0.22,
+          target.z + Math.sin(eye.phase) * 2.1
+        );
+        eye.root.position.lerpVectors(eye.home, end, easedLeave);
+        eye.root.scale.setScalar(1 - easedLeave);
       }
+      eye.root.lookAt(camera.position);
+    });
+
+    // The exhibit appears only after all three eyes have reached its location.
+    if (!active.placed && elapsed >= approachDuration) {
+      active.placed = true;
+      try { active.place(); } catch (error) { console.error('Не удалось разместить экспонат:', error); }
     }
-  };
+
+    if (elapsed >= total) {
+      eyes.forEach(eye => {
+        eye.root.visible = false;
+        eye.root.scale.setScalar(1);
+      });
+      active = null;
+      startNext();
+    }
+  }
+
+  return { enqueue, update };
 }
