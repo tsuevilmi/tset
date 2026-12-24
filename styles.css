@@ -327,3 +327,17 @@
 @media (max-width: 700px) {
   .film-return-notice { top:calc(env(safe-area-inset-top, 0px) + 12px); padding:12px 14px; font-size:12px; }
 }
+
+
+/* Local-only nightmare color grade: a deep blood-red tint over the 3D world. */
+.nightmare-red-overlay {
+  position:absolute;
+  inset:0;
+  z-index:2;
+  pointer-events:none;
+  background:#b80008;
+  mix-blend-mode:color;
+  opacity:0;
+  transition:opacity .28s ease;
+}
+.nightmare-red-overlay.active { opacity:.88; }
