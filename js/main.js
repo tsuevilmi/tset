@@ -1644,74 +1644,72 @@ function createPaintingSlots(hx, hz, roomSize, paintingCount) {
   return slots;
 }
 
-artistHalls.forEach(hall => {
-  const { artist, x: hx, z: hz, roomSize, roomHalf, paintings: artistPaintings } = hall;
-  const slots = createPaintingSlots(hx, hz, roomSize, artistPaintings.length);
+function loadPaintingIntoSlot(artist, file, slot) {
+  const paintingData = { artist, file, src: `images/${artist}/${file}` };
+  textureLoader.load(
+    paintingData.src,
+    texture => {
+      const opaqueTex = makeOpaqueTexture(texture.image);
+      const ratio = opaqueTex.image.width / opaqueTex.image.height;
+      const MAX_W = 1.5, MAX_H = 1.2;
+      let w, h;
+      if (ratio > MAX_W / MAX_H) { w = MAX_W; h = MAX_W / ratio; }
+      else { h = MAX_H; w = MAX_H * ratio; }
 
-  artistPaintings.forEach((file, i) => {
-    const slot = slots[i];
+      const FRAME_PAD = 0.1;
+      const FRAME_DEPTH = 0.05;
+      const group = new THREE.Group();
+      group.position.set(slot.x, 2.2, slot.z);
+      group.rotation.y = slot.rotY;
+
+      const outerFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(w + FRAME_PAD + 0.12, h + FRAME_PAD + 0.12, FRAME_DEPTH),
+        outerFrameMat
+      );
+      outerFrame.position.z = 0.035;
+      outerFrame.castShadow = false;
+      group.add(outerFrame);
+
+      const pMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map: opaqueTex, toneMapped: false })
+      );
+      pMesh.position.z = 0.12;
+      pMesh.userData = { kind: 'painting', paintingData };
+      group.add(pMesh);
+
+      const fMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w + FRAME_PAD, h + FRAME_PAD, FRAME_DEPTH),
+        frameMat
+      );
+      fMesh.position.z = 0.085;
+      fMesh.castShadow = false;
+      fMesh.userData = { kind: 'painting', paintingData };
+      group.add(fMesh);
+
+      const label = makeArtistLabel(artist);
+      label.position.set(0, -h / 2 - FRAME_PAD / 2 - 0.25, 0.125);
+      group.add(label);
+
+      scene.add(group);
+      registerInteractable(pMesh, slot.x, slot.z);
+      registerInteractable(fMesh, slot.x, slot.z);
+      addPaintingCollider(slot.x, slot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
+    },
+    undefined,
+    error => console.error('Ошибка загрузки:', paintingData.src, error)
+  );
+}
+
+artistHalls.forEach(hall => {
+  const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, hall.paintings.length);
+  hall.paintings.forEach((file, index) => {
+    const slot = slots[index];
     if (!slot) {
-      console.error(`Не найдено место для картины ${artist}/${file}`);
+      console.error(`Не найдено место для картины ${hall.artist}/${file}`);
       return;
     }
-
-    const paintingData = { artist, file, src: `images/${artist}/${file}` };
-
-    textureLoader.load(
-      paintingData.src,
-      (texture) => {
-        const opaqueTex = makeOpaqueTexture(texture.image);
-
-        const imgW = opaqueTex.image.width;
-        const imgH = opaqueTex.image.height;
-        const ratio = imgW / imgH;
-
-        const MAX_W = 1.5, MAX_H = 1.2;
-        let w, h;
-        if (ratio > MAX_W / MAX_H) {
-          w = MAX_W; h = MAX_W / ratio;
-        } else {
-          h = MAX_H; w = MAX_H * ratio;
-        }
-        const FRAME_PAD = 0.1;
-        const FRAME_DEPTH = 0.05;
-
-        const group = new THREE.Group();
-        group.position.set(slot.x, 2.2, slot.z);
-        group.rotation.y = slot.rotY;
-
-        const outerGeo = new THREE.BoxGeometry(w + FRAME_PAD + 0.12, h + FRAME_PAD + 0.12, FRAME_DEPTH);
-        const outerFrame = new THREE.Mesh(outerGeo, outerFrameMat);
-        outerFrame.position.z = 0.035;
-        outerFrame.castShadow = false;
-        group.add(outerFrame);
-
-        const pGeo = new THREE.PlaneGeometry(w, h);
-        const pMat = new THREE.MeshBasicMaterial({ map: opaqueTex, toneMapped: false });
-        const pMesh = new THREE.Mesh(pGeo, pMat);
-        pMesh.position.z = 0.12;
-        pMesh.userData = { kind: 'painting', paintingData };
-        group.add(pMesh);
-
-        const fGeo = new THREE.BoxGeometry(w + FRAME_PAD, h + FRAME_PAD, FRAME_DEPTH);
-        const fMesh = new THREE.Mesh(fGeo, frameMat);
-        fMesh.position.z = 0.085;
-        fMesh.castShadow = false;
-        fMesh.userData = { kind: 'painting', paintingData };
-        group.add(fMesh);
-
-        const label = makeArtistLabel(artist);
-        label.position.set(0, -h/2 - FRAME_PAD/2 - 0.25, 0.125);
-        group.add(label);
-
-        scene.add(group);
-        registerInteractable(pMesh, slot.x, slot.z);
-        registerInteractable(fMesh, slot.x, slot.z);
-        addPaintingCollider(slot.x, slot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
-      },
-      undefined,
-      (err) => console.error('Ошибка загрузки:', paintingData.src, err)
-    );
+    loadPaintingIntoSlot(hall.artist, file, slot);
   });
 });
 
