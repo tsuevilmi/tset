@@ -3937,6 +3937,20 @@ function finishFilmTheft() {
   publishLocalMultiplayerState();
 }
 
+function filmThiefHasClearPathTo(target) {
+  const dx = target.x - filmThiefEye.position.x;
+  const dz = target.z - filmThiefEye.position.z;
+  const distance = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(distance / 0.10));
+  for (let index = 1; index < steps; index++) {
+    const t = index / steps;
+    const x = filmThiefEye.position.x + dx * t;
+    const z = filmThiefEye.position.z + dz * t;
+    if (checkCollision(x, z, filmThiefEye.position.y + 0.58, 0.58)) return false;
+  }
+  return true;
+}
+
 function updateFilmThief(dt) {
   if (!filmThiefState) return;
 
@@ -3966,7 +3980,7 @@ function updateFilmThief(dt) {
     camera.position.y + 0.06 + Math.sin(filmThiefState.elapsed * 5.5) * 0.12,
     camera.position.z
   );
-  if (filmThiefEye.position.distanceTo(target) <= 0.92) {
+  if (filmThiefEye.position.distanceTo(target) <= 0.92 && filmThiefHasClearPathTo(target)) {
     finishFilmTheft();
     return;
   }
