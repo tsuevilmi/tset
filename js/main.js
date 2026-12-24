@@ -3590,6 +3590,10 @@ function updateRemoteFilmThiefEyes(dt) {
     if (remote.mode === 'vanishing') {
       remote.elapsed += dt;
       const progress = THREE.MathUtils.clamp(remote.elapsed / 1.15, 0, 1);
+      if (progress >= 1) {
+        eye.visible = false;
+        continue;
+      }
       eye.rotation.z += dt * (10 + progress * 18);
       eye.rotation.x += dt * 5;
       eye.scale.setScalar(1.12 * Math.pow(1 - progress, 1.5));
@@ -3805,7 +3809,7 @@ function startFilmThief(reason) {
     camera.position.clone().addScaledVector(direction, -3.1)
   ];
   const spawn = spawnCandidates.find(point =>
-    !checkCollision(point.x, point.z, spawnY + 0.55, 0.46)
+    !checkCollision(point.x, point.z, spawnY + 0.55, 0.58)
   ) || spawnCandidates[0];
   filmThiefEye.position.set(spawn.x, spawnY, spawn.z);
   filmThiefEye.lookAt(camera.position);
@@ -3864,7 +3868,7 @@ function moveFilmThiefWithCollision(target, speed, dt) {
       const angle = heading + offset;
       const nextX = filmThiefEye.position.x + Math.sin(angle) * step;
       const nextZ = filmThiefEye.position.z + Math.cos(angle) * step;
-      if (checkCollision(nextX, nextZ, filmThiefEye.position.y + 0.58, 0.46)) continue;
+      if (checkCollision(nextX, nextZ, filmThiefEye.position.y + 0.58, 0.58)) continue;
       const remaining = Math.hypot(target.x - nextX, target.z - nextZ);
       const score = remaining + Math.abs(offset) * 0.16;
       if (score < bestScore) {
