@@ -1394,6 +1394,27 @@ function getQueuedMovieTarget(index) {
   return new THREE.Vector3(x, 1.42 + row * 1.18, rackWallZ + 0.66);
 }
 
+function removeMovieReelFromWorld(key) {
+  const record = movieReelRecords.get(key);
+  if (!record) return;
+  movieReelRecords.delete(key);
+  unregisterInteractable(record.body);
+  if (currentHover === record.body) currentHover = null;
+  scene.remove(record.group);
+  scene.remove(record.label);
+  record.group.traverse(object => {
+    if (object.geometry) object.geometry.dispose();
+  });
+  if (record.label.material) {
+    if (record.label.material.map) record.label.material.map.dispose();
+    record.label.material.dispose();
+  }
+  const bodyIndex = movieReelMeshes.indexOf(record.body);
+  if (bodyIndex >= 0) movieReelMeshes.splice(bodyIndex, 1);
+  const labelIndex = movieReelLabels.indexOf(record.label);
+  if (labelIndex >= 0) movieReelLabels.splice(labelIndex, 1);
+}
+
 async function checkCatalogUpdates() {
   if (catalogCheckRunning || !gameStarted) return;
   catalogCheckRunning = true;
@@ -1406,29 +1427,71 @@ async function checkCatalogUpdates() {
     const gallery = await galleryResponse.json();
     const movieData = await movieResponse.json();
     const latestMovies = Array.isArray(movieData) ? movieData : (movieData.movies || []);
+    const latestMovieKeysNow = new Set(latestMovies.map(getMovieStableKey).filter(Boolean));
+    latestMovieKeys = latestMovieKeysNow;
 
-    for (const [artist, files] of Object.entries(gallery || {})) {
+    // Сначала убираем удалённые картины. Глаза прилетают к стене и только
+    // после этого снимают картину; незавершённые задания отменяются.
+    for (const [artist, known] of knownGalleryFiles) {
+      const latestFiles = new Set(Array.isArray(gallery?.[artist]) ? gallery[artist] : []);
+      const hall = hallByArtist.get(artist);
+      for (const file of Array.from(known)) {
+        if (latestFiles.has(file)) continue;
+        known.delete(file);
+        const pendingKey = getPaintingStableKey(artist, file);
+        pendingPaintingTasks.delete(pendingKey);
+        if (hall) {
+          const slotIndex = hall.paintings.indexOf(file);
+          if (slotIndex >= 0) hall.paintings[slotIndex] = null;
+        }
+        const record = paintingRecords.get(pendingKey);
+        if (record) {
+          builders.enqueue(record.group.position.clone(), () => removePaintingFromWorld(artist, file));
+        }
+      }
+    }
+
+    // Удалённые киноплёнки остаются пустыми слотами на полке, чтобы новые
+    // плёнки не появлялись поверх старых. Если плёнка ещё строится — отменяем задачу.
+    for (let index = 0; index < MOVIES.length; index++) {
+      const movie = MOVIES[index];
+      if (!movie) continue;
+      const key = getMovieStableKey(movie);
+      if (!key || latestMovieKeysNow.has(key)) continue;
+      knownMovieKeys.delete(key);
+      MOVIES[index] = null;
+      const pending = pendingMovieTasks.get(key);
+      if (pending) {
+        pendingMovieTasks.delete(key);
+        pendingMovieCounts[pending.row] = Math.max(0, pendingMovieCounts[pending.row] - 1);
+      }
+      const record = movieReelRecords.get(key);
+      if (record) {
+        builders.enqueue(record.group.position.clone(), () => removeMovieReelFromWorld(key));
+      }
+    }
+
+    for (const [artist, filesValue] of Object.entries(gallery || {})) {
+      const files = Array.isArray(filesValue) ? filesValue : [];
       let known = knownGalleryFiles.get(artist);
       let hall = hallByArtist.get(artist);
       if (!known) {
         GALLERY[artist] = [];
         hall = createRuntimeArtistHall(artist, files.length);
+        known = new Set();
+        knownGalleryFiles.set(artist, known);
         if (!hall) {
-          knownGalleryFiles.set(artist, new Set(files));
           showCatalogReloadNotice('Нет свободного места для нового зала — нажмите, чтобы обновить галерею');
           continue;
         }
-        known = new Set();
-        knownGalleryFiles.set(artist, known);
       }
+
       for (const file of files) {
         if (known.has(file)) continue;
-        known.add(file);
         if (!hall) {
-          showCatalogReloadNotice('Новый зал — нажмите, чтобы перестроить галерею');
+          showCatalogReloadNotice('Новый зал не удалось создать без перестройки галереи');
           continue;
         }
-
         const currentCount = hall.paintings.length;
         if (currentCount >= hall.paintingLayoutCount) {
           showCatalogReloadNotice('Нужно расширить зал — нажмите, чтобы обновить галерею');
@@ -1440,8 +1503,15 @@ async function checkCatalogUpdates() {
           showCatalogReloadNotice('Нет свободной стены — нажмите, чтобы обновить галерею');
           continue;
         }
+        known.add(file);
         hall.paintings.push(file);
+        const taskKey = getPaintingStableKey(artist, file);
+        const taskToken = {};
+        pendingPaintingTasks.set(taskKey, taskToken);
         builders.enqueue(new THREE.Vector3(slot.x, 2.2, slot.z), () => {
+          if (pendingPaintingTasks.get(taskKey) !== taskToken) return;
+          pendingPaintingTasks.delete(taskKey);
+          if (!knownGalleryFiles.get(artist)?.has(file)) return;
           loadPaintingIntoSlot(artist, file, slot);
         });
       }
@@ -1453,15 +1523,22 @@ async function checkCatalogUpdates() {
       const index = MOVIES.length + pendingMovieCounts.reduce((sum, value) => sum + value, 0);
       const row = Math.floor(index / CINEMA_COLS);
       if (row >= 3) {
-        knownMovieKeys.add(key);
         showCatalogReloadNotice('Кинополку нужно расширить — нажмите, чтобы обновить галерею');
         continue;
       }
       const target = getQueuedMovieTarget(index);
       pendingMovieCounts[row]++;
       knownMovieKeys.add(key);
+      const taskToken = { row };
+      pendingMovieTasks.set(key, taskToken);
       builders.enqueue(target, () => {
+        if (pendingMovieTasks.get(key) !== taskToken) return;
+        pendingMovieTasks.delete(key);
         pendingMovieCounts[row] = Math.max(0, pendingMovieCounts[row] - 1);
+        if (!latestMovieKeys.has(key)) {
+          knownMovieKeys.delete(key);
+          return;
+        }
         const placedIndex = MOVIES.length;
         MOVIES.push(movie);
         createMovieReel(movie, placedIndex, true);
