@@ -390,7 +390,8 @@ async function sendLocalPlayerState(force = false) {
           ? payload.filmThief.backupEyes.slice(0, 2).map(eye => ({
               x: Math.round(Number(eye.x || 0) * 2) / 2,
               y: Math.round(Number(eye.y || 0) * 2) / 2,
-              z: Math.round(Number(eye.z || 0) * 2) / 2
+              z: Math.round(Number(eye.z || 0) * 2) / 2,
+              mode: eye.mode === 'vanishing' ? 'vanishing' : 'chasing'
             }))
           : []
       }
