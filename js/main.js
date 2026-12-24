@@ -3625,7 +3625,7 @@ function removeNightmareMaze() {
 
 function regenerateNightmareMaze() {
   removeNightmareMaze();
-  nightmareMazePhase = (nightmareMazePhase + 1) % 4;
+  nightmareMazePhase += 1;
 
   // Lay out moving barriers over the entire walkable building footprint,
   // not just inside artist-room rectangles.
