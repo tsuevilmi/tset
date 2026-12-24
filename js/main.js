@@ -1678,8 +1678,6 @@ function moveArtistHallToCell(hall, cell) {
 
   hall.x = hx;
   hall.z = hz;
-  hall.buildBaseX = (Number(hall.buildBaseX) || 0) + dx;
-  hall.buildBaseZ = (Number(hall.buildBaseZ) || 0) + dz;
 
   for (const collider of hall.colliders || []) {
     collider.minX += dx; collider.maxX += dx;
@@ -1729,7 +1727,13 @@ function moveArtistHallToCell(hall, cell) {
   }
 
   // Every queued move starts where the previous queued move will finish.
-  const startPosition = (hall.pendingMovePosition || hall.roomGroup.position).clone();
+  const buildIsPending = !!hall.buildTask && hall.buildProgress < 1;
+  const buildEndPosition = new THREE.Vector3(
+    Number(hall.buildBaseX) || 0,
+    0,
+    Number(hall.buildBaseZ) || 0
+  );
+  const startPosition = (hall.pendingMovePosition || (buildIsPending ? buildEndPosition : hall.roomGroup.position)).clone();
   const endPosition = startPosition.clone();
   endPosition.x += dx;
   endPosition.z += dz;
@@ -1747,6 +1751,8 @@ function moveArtistHallToCell(hall, cell) {
       if (progress >= 1 && !moveFinished) {
         moveFinished = true;
         hall.roomGroup.position.copy(endPosition);
+        hall.buildBaseX = endPosition.x;
+        hall.buildBaseZ = endPosition.z;
         if (hall.pendingMovePosition === endPosition) hall.pendingMovePosition = null;
         hall.moveTasks.delete(moveTask);
         for (const [key, record] of paintingRecords) {
