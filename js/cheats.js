@@ -20,21 +20,21 @@ export function installCheats({ setFlyMode, setFloorVisible, setCeilingVisible }
   function fly(value) {
     const enabled = normalizeBoolean(value);
     const currentState = setFlyMode(enabled);
-    console.info(\`[Gallery] Fly mode: \${currentState ? 'ON' : 'OFF'}\`);
+    console.info(`[Gallery] Fly mode: ${currentState ? 'ON' : 'OFF'}`);
     return currentState;
   }
 
   function galleryFloor(value) {
     const visible = normalizeBoolean(value);
     const currentState = setFloorVisible(visible);
-    console.info(\`[Gallery] Floor: \${currentState ? 'VISIBLE' : 'HIDDEN'} (local only)\`);
+    console.info(`[Gallery] Floor: ${currentState ? 'VISIBLE' : 'HIDDEN'} (local only)`);
     return currentState;
   }
 
   function galleryCeiling(value) {
     const visible = normalizeBoolean(value);
     const currentState = setCeilingVisible(visible);
-    console.info(\`[Gallery] Ceiling: \${currentState ? 'VISIBLE' : 'HIDDEN'} (local only)\`);
+    console.info(`[Gallery] Ceiling: ${currentState ? 'VISIBLE' : 'HIDDEN'} (local only)`);
     return currentState;
   }
 
