@@ -1403,12 +1403,18 @@ async function checkCatalogUpdates() {
 
     for (const [artist, files] of Object.entries(gallery || {})) {
       let known = knownGalleryFiles.get(artist);
+      let hall = hallByArtist.get(artist);
       if (!known) {
-        knownGalleryFiles.set(artist, new Set(files));
-        showCatalogReloadNotice('Новый художник — нажмите, чтобы перестроить галерею');
-        continue;
+        GALLERY[artist] = [];
+        hall = createRuntimeArtistHall(artist, files.length);
+        if (!hall) {
+          knownGalleryFiles.set(artist, new Set(files));
+          showCatalogReloadNotice('Нет свободного места для нового зала — нажмите, чтобы обновить галерею');
+          continue;
+        }
+        known = new Set();
+        knownGalleryFiles.set(artist, known);
       }
-      const hall = hallByArtist.get(artist);
       for (const file of files) {
         if (known.has(file)) continue;
         known.add(file);
@@ -1418,13 +1424,11 @@ async function checkCatalogUpdates() {
         }
 
         const currentCount = hall.paintings.length;
-        const slotsPerSegment = Math.max(1, Math.ceil(currentCount / 8));
-        const nextSlotsPerSegment = Math.max(1, Math.ceil((currentCount + 1) / 8));
-        if (nextSlotsPerSegment !== slotsPerSegment) {
+        if (currentCount >= hall.paintingLayoutCount) {
           showCatalogReloadNotice('Нужно расширить зал — нажмите, чтобы обновить галерею');
           continue;
         }
-        const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, currentCount + 1);
+        const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, hall.paintingLayoutCount);
         const slot = slots[currentCount];
         if (!slot) {
           showCatalogReloadNotice('Нет свободной стены — нажмите, чтобы обновить галерею');
@@ -1627,7 +1631,11 @@ function createRuntimeArtistHall(artist, totalPaintings) {
   hallData.push(data);
   artists.push(artist);
   roomSizes.push(roomSize);
-  const hall = { artist, x: hx, z: hz, roomSize, roomHalf, paintings: GALLERY[artist] };
+  const hall = {
+    artist, x: hx, z: hz, roomSize, roomHalf,
+    paintings: GALLERY[artist],
+    paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8
+  };
   artistHalls.push(hall);
   hallByArtist.set(artist, hall);
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
@@ -1721,7 +1729,8 @@ hallData.forEach((data) => {
   artistHalls.push({
     artist, x: hx, z: hz,
     roomSize, roomHalf,
-    paintings: GALLERY[artist]
+    paintings: GALLERY[artist],
+    paintingLayoutCount: Math.max(1, Math.ceil(GALLERY[artist].length / 8)) * 8
   });
 });
 artistHalls.forEach(hall => hallByArtist.set(hall.artist, hall));
