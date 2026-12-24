@@ -819,6 +819,7 @@ function setWheelchairRoute(target) {
 const wheelchairGalleryZones = [
   { x: 0, z: 0, halfX: HALL_HALF - 1.0, halfZ: HALL_HALF - 1.0, weight: 1.15 },
   ...hallData.map(hall => ({
+    artist: hall.artist,
     x: hall.hx,
     z: hall.hz,
     halfX: Math.max(1.0, hall.roomHalf - 1.0),
@@ -1659,6 +1660,13 @@ function moveArtistHallToCell(hall, cell) {
   if (hall.mapBench) {
     hall.mapBench.x += dx; hall.mapBench.z += dz;
   }
+  const wheelchairZone = wheelchairGalleryZones.find(zone => zone.artist === hall.artist);
+  if (wheelchairZone) {
+    wheelchairZone.x = hx;
+    wheelchairZone.z = hz;
+    wheelchairZone.halfX = Math.max(1.0, hall.roomHalf - 1.0);
+    wheelchairZone.halfZ = Math.max(1.0, hall.roomHalf - 1.0);
+  }
 
   const prefix = `${hall.artist}::`;
   for (const [key, record] of paintingRecords) {
@@ -1863,6 +1871,12 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
   };
 
   hallData.push(data);
+  wheelchairGalleryZones.push({
+    artist, x: hx, z: hz,
+    halfX: Math.max(1.0, roomHalf - 1.0),
+    halfZ: Math.max(1.0, roomHalf - 1.0),
+    weight: 1.0
+  });
   artists.splice(insertIndex, 0, artist);
   roomSizes.splice(insertIndex, 0, roomSize);
   artistHalls.splice(insertIndex, 0, hall);
@@ -2169,7 +2183,7 @@ function loadPaintingIntoSlot(artist, file, slot) {
       const FRAME_DEPTH = 0.05;
       const group = new THREE.Group();
       group.position.set(liveSlot.x, 2.2, liveSlot.z);
-      group.rotation.y = slot.rotY;
+      group.rotation.y = liveSlot.rotY;
 
       const outerFrame = new THREE.Mesh(
         new THREE.BoxGeometry(w + FRAME_PAD + 0.12, h + FRAME_PAD + 0.12, FRAME_DEPTH),
