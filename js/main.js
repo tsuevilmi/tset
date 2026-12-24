@@ -1278,6 +1278,7 @@ function makeFilmLabel(title) {
 
 const movieReelMeshes = [];
 const movieReelLabels = [];
+const movieReelRecords = new Map();
 const movieRowCounts = [0, 0, 0];
 const movieRowStartX = [CINEMA_CENTER_X, CINEMA_CENTER_X, CINEMA_CENTER_X];
 const movieShelfMeshes = [];
@@ -1343,6 +1344,7 @@ function createMovieReel(movie, index, dynamic = false) {
   label.position.set(x, y - 0.47, rackWallZ + 0.92);
   scene.add(label);
   movieReelLabels.push(label);
+  movieReelRecords.set(getMovieStableKey(movie), { group: reelGroup, body: reelBody, label });
 
   if (dynamic) registerInteractable(reelBody, x, z);
   return new THREE.Vector3(x, y, z);
@@ -1366,6 +1368,9 @@ const knownGalleryFiles = new Map(
   Object.entries(GALLERY).map(([artist, files]) => [artist, new Set(files)])
 );
 const knownMovieKeys = new Set(MOVIES.map(movie => getMovieStableKey(movie)));
+let latestMovieKeys = new Set(knownMovieKeys);
+const pendingMovieTasks = new Map();
+const pendingPaintingTasks = new Map();
 const hallByArtist = new Map();
 let catalogCheckRunning = false;
 let catalogNotice = null;
@@ -1468,7 +1473,7 @@ async function checkCatalogUpdates() {
     catalogCheckRunning = false;
   }
 }
-setInterval(checkCatalogUpdates, 8000);
+setInterval(checkCatalogUpdates, 3000);
 
 // Свет входа и локальное слабое освещение кинозала.
 const cinemaEntryLight = new THREE.PointLight(0xc69b61, 0.65, 9, 2);
@@ -1539,6 +1544,7 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
 
 
 function createRuntimeArtistHall(artist, totalPaintings) {
+  const sceneChildStart = scene.children.length;
   const roomSize = getRoomSize(totalPaintings);
   if (roomSize > maxRoomSize) return null;
 
@@ -1632,11 +1638,26 @@ function createRuntimeArtistHall(artist, totalPaintings) {
   hallData.push(data);
   artists.push(artist);
   roomSizes.push(roomSize);
+  const roomGroup = new THREE.Group();
+  const roomObjects = scene.children.slice(sceneChildStart);
+  for (const object of roomObjects) {
+    scene.remove(object);
+    roomGroup.add(object);
+  }
+  roomGroup.position.x = -7;
+  roomGroup.visible = false;
+  scene.add(roomGroup);
+
   const hall = {
-    artist, x: hx, z: hz, roomSize, roomHalf,
+    artist, x: hx, z: hz, roomSize, roomHalf, roomGroup,
     paintings: GALLERY[artist],
     paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8
   };
+  builders.enqueue(new THREE.Vector3(hx, 2.0, hz), () => {
+    roomGroup.visible = true;
+  }, progress => {
+    roomGroup.position.x = -7 * (1 - progress);
+  });
   artistHalls.push(hall);
   hallByArtist.set(artist, hall);
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
@@ -1740,6 +1761,7 @@ artistHalls.forEach(hall => hallByArtist.set(hall.artist, hall));
    РАЗМЕЩЕНИЕ КАРТИН — ПО ПЕРИМЕТРУ С МИН. ЗАЗОРОМ
    ========================================================= */
 const textureLoader = new THREE.TextureLoader();
+const paintingRecords = new Map();
 const interactables = [];
 const interactionGrid = new Map();
 const INTERACTION_GRID_CELL_SIZE = 8;
@@ -1756,6 +1778,16 @@ function registerInteractable(object, x, z) {
   let bucket = interactionGrid.get(key);
   if (!bucket) interactionGrid.set(key, bucket = []);
   bucket.push(object);
+}
+
+function unregisterInteractable(object) {
+  const index = interactables.indexOf(object);
+  if (index >= 0) interactables.splice(index, 1);
+  for (const [key, bucket] of interactionGrid) {
+    const itemIndex = bucket.indexOf(object);
+    if (itemIndex >= 0) bucket.splice(itemIndex, 1);
+    if (!bucket.length) interactionGrid.delete(key);
+  }
 }
 
 function getNearbyInteractables(x, z) {
@@ -1793,6 +1825,7 @@ function addPaintingCollider(x, z, width, depth, height, yBase) {
   // Картины загружаются асинхронно: сбрасываем ранее рассчитанные клетки,
   // чтобы навигация коляски учитывала новые коллидеры после загрузки текстур.
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
+  return collider;
 }
 
 function makeArtistLabel(text) {
@@ -1867,11 +1900,19 @@ function createPaintingSlots(hx, hz, roomSize, paintingCount) {
   return slots;
 }
 
+function getPaintingStableKey(artist, file) {
+  return `${artist}::${file}`;
+}
+
 function loadPaintingIntoSlot(artist, file, slot) {
   const paintingData = { artist, file, src: `images/${artist}/${file}` };
   textureLoader.load(
     paintingData.src,
     texture => {
+      if (!knownGalleryFiles.get(artist)?.has(file)) {
+        texture.dispose();
+        return;
+      }
       const opaqueTex = makeOpaqueTexture(texture.image);
       const ratio = opaqueTex.image.width / opaqueTex.image.height;
       const MAX_W = 1.5, MAX_H = 1.2;
@@ -1917,11 +1958,36 @@ function loadPaintingIntoSlot(artist, file, slot) {
       scene.add(group);
       registerInteractable(pMesh, slot.x, slot.z);
       registerInteractable(fMesh, slot.x, slot.z);
-      addPaintingCollider(slot.x, slot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
+      const collider = addPaintingCollider(slot.x, slot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
+      paintingRecords.set(getPaintingStableKey(artist, file), { group, meshes: [pMesh, fMesh], collider, opaqueTex });
     },
     undefined,
     error => console.error('Ошибка загрузки:', paintingData.src, error)
   );
+}
+
+function removePaintingFromWorld(artist, file) {
+  const key = getPaintingStableKey(artist, file);
+  const record = paintingRecords.get(key);
+  if (!record) return;
+  paintingRecords.delete(key);
+  for (const mesh of record.meshes) unregisterInteractable(mesh);
+  for (const [cellKey, bucket] of paintingCollisionGrid) {
+    const index = bucket.indexOf(record.collider);
+    if (index >= 0) bucket.splice(index, 1);
+    if (!bucket.length) paintingCollisionGrid.delete(cellKey);
+  }
+  if (currentHover && record.meshes.includes(currentHover)) currentHover = null;
+  scene.remove(record.group);
+  record.group.traverse(object => {
+    if (object.geometry) object.geometry.dispose();
+    if (object.material && object.material !== outerFrameMat && object.material !== frameMat) {
+      if (object.material.map) object.material.map.dispose();
+      object.material.dispose();
+    }
+  });
+  if (record.opaqueTex) record.opaqueTex.dispose();
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
 artistHalls.forEach(hall => {
