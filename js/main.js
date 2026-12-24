@@ -1278,6 +1278,7 @@ function makeFilmLabel(title) {
 const movieReelMeshes = [];
 const movieReelLabels = [];
 const movieRowCounts = [0, 0, 0];
+const movieRowStartX = [CINEMA_CENTER_X, CINEMA_CENTER_X, CINEMA_CENTER_X];
 const movieShelfMeshes = [];
 const rackWallZ = -CINEMA_HALF + 0.32;
 const rackPitch = 1.35;
@@ -1306,9 +1307,7 @@ function createMovieReel(movie, index, dynamic = false) {
   let x, rowCount;
   if (dynamic) {
     rowCount = movieRowCounts[row] || 0;
-    const firstX = rowCount > 0
-      ? CINEMA_CENTER_X - ((rowCount - 1) * rackPitch) / 2
-      : CINEMA_CENTER_X;
+    const firstX = movieRowStartX[row];
     x = firstX + rowCount * rackPitch;
     updateMovieShelf(row, rowCount + 1, firstX, x);
     movieRowCounts[row] = rowCount + 1;
@@ -1354,10 +1353,10 @@ for (let row = 0; row < 3; row++) {
   movieRowCounts[row] = Math.max(0, Math.min(CINEMA_COLS, MOVIES.length - row * CINEMA_COLS));
   if (row >= CINEMA_ROWS) continue;
   const count = Math.max(1, movieRowCounts[row]);
-  const firstX = movieRowCounts[row] > 0
+  movieRowStartX[row] = movieRowCounts[row] > 0
     ? CINEMA_CENTER_X - ((movieRowCounts[row] - 1) * rackPitch) / 2
     : CINEMA_CENTER_X;
-  updateMovieShelf(row, count, firstX, firstX + (count - 1) * rackPitch);
+  updateMovieShelf(row, count, movieRowStartX[row], movieRowStartX[row] + (count - 1) * rackPitch);
 }
 MOVIES.forEach((movie, index) => createMovieReel(movie, index, false));
 
@@ -1384,9 +1383,7 @@ function getQueuedMovieTarget(index) {
   const row = Math.floor(index / CINEMA_COLS);
   if (row >= 3) return null;
   const countBefore = movieRowCounts[row] + pendingMovieCounts[row];
-  const firstX = countBefore > 0
-    ? CINEMA_CENTER_X - ((countBefore - 1) * rackPitch) / 2
-    : CINEMA_CENTER_X;
+  const firstX = movieRowStartX[row];
   const x = firstX + countBefore * rackPitch;
   return new THREE.Vector3(x, 1.42 + row * 1.18, rackWallZ + 0.66);
 }
