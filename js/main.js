@@ -2535,6 +2535,10 @@ function expandArtistHall(hall, requestedCount) {
   if (!hall) return false;
   const targetRoomSize = getRoomSize(requestedCount);
   const targetLayoutCount = Math.ceil(requestedCount / 8) * 8;
+  if (targetRoomSize > maxRoomSize) {
+    showCatalogReloadNotice('Для коллекции закончился резерв места вокруг комнаты');
+    return false;
+  }
   if (hall.expansionState) {
     hall.expansionState.requestedCount = Math.max(hall.expansionState.requestedCount, requestedCount);
     hall.expansionState.targetLayoutCount = Math.max(hall.expansionState.targetLayoutCount, targetLayoutCount);
@@ -2543,10 +2547,6 @@ function expandArtistHall(hall, requestedCount) {
     return true;
   }
   if (requestedCount <= hall.paintingLayoutCount) return true;
-  if (targetRoomSize > maxRoomSize) {
-    showCatalogReloadNotice('Для коллекции закончился резерв места вокруг комнаты');
-    return false;
-  }
 
   const baseRoomSize = hall.roomSize;
   const wallBaseRoomSize = hall.wallBaseRoomSize || baseRoomSize;
