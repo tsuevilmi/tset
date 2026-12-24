@@ -3731,83 +3731,136 @@ function regenerateNightmareMaze() {
   removeNightmareMaze();
   nightmareMazePhase += 1;
 
-  // Lay out moving barriers over the entire walkable building footprint,
-  // not just inside artist-room rectangles.
+  // Pac-Man-style connected grid: randomized depth-first carving creates
+  // one continuous maze; a few extra links keep each layout replayable.
   const bounds = WHEELCHAIR_GRID_BOUNDS;
-  const tileSize = Math.max(7.2, Math.min(9.4, CELL_SIZE * 0.31));
-  const columns = Math.max(1, Math.floor((bounds.maxX - bounds.minX) / tileSize));
-  const rows = Math.max(1, Math.floor((bounds.maxZ - bounds.minZ) / tileSize));
-  const randomAt = (column, row, salt = 0) => {
-    const value = Math.sin(
-      (column + 1) * 127.1 + (row + 1) * 311.7 +
-      (nightmareMazePhase + 1) * 74.7 + salt * 53.9
-    ) * 43758.5453;
-    return value - Math.floor(value);
+  const tileSize = Math.max(10.5, Math.min(13.5, CELL_SIZE * 0.46));
+  const columns = Math.max(3, Math.floor((bounds.maxX - bounds.minX) / tileSize));
+  const rows = Math.max(3, Math.floor((bounds.maxZ - bounds.minZ) / tileSize));
+  const cellW = (bounds.maxX - bounds.minX) / columns;
+  const cellH = (bounds.maxZ - bounds.minZ) / rows;
+  let seed = (nightmareMazePhase * 2654435761) >>> 0;
+  const random = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let value = seed;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
-
-  for (let row = 0; row < rows; row++) {
-    for (let column = 0; column < columns; column++) {
-      // Keep only occasional gaps; the long barriers make routes narrower and less open.
-      if (randomAt(column, row, 0) < 0.14) continue;
-
-      const x = bounds.minX + (column + 0.5) * tileSize;
-      const z = bounds.minZ + (row + 0.5) * tileSize;
-      const horizontal = randomAt(column, row, 1) > 0.5;
-      const length = tileSize * (0.84 + randomAt(column, row, 2) * 0.12);
-      const wallThickness = 0.26;
-      const wallWidth = horizontal ? length : wallThickness;
-      const wallDepth = horizontal ? wallThickness : length;
-      const overlapsWall = (px, pz, radius) => {
-        const nearestX = THREE.MathUtils.clamp(px, x - wallWidth / 2, x + wallWidth / 2);
-        const nearestZ = THREE.MathUtils.clamp(pz, z - wallDepth / 2, z + wallDepth / 2);
-        return Math.hypot(px - nearestX, pz - nearestZ) < radius;
-      };
-
-      // Keep a little breathing room around the owner and the pursuer.
-      if (overlapsWall(camera.position.x, camera.position.z, 2.4) ||
-          (filmThiefEye.visible && overlapsWall(filmThiefEye.position.x, filmThiefEye.position.z, 1.8))) continue;
-
-      // Skip existing architecture, paintings and previously placed maze pieces.
-      let blocked = false;
-      const sampleCount = Math.max(4, Math.ceil(length / 0.45));
-      for (let sample = 0; sample <= sampleCount; sample++) {
-        const t = sample / sampleCount - 0.5;
-        const sampleX = x + (horizontal ? t * length : 0);
-        const sampleZ = z + (horizontal ? 0 : t * length);
-        if (checkCollision(sampleX, sampleZ, 0.34, 0.16)) {
-          blocked = true;
-          break;
-        }
+  const cells = Array.from({ length: rows * columns }, () => ({
+    visited: false, links: [false, false, false, false]
+  }));
+  const directions = [
+    { dx: 0, dz: -1, opposite: 2 },
+    { dx: 1, dz: 0, opposite: 3 },
+    { dx: 0, dz: 1, opposite: 0 },
+    { dx: -1, dz: 0, opposite: 1 }
+  ];
+  const indexOf = (x, z) => z * columns + x;
+  const stack = [{ x: Math.floor(random() * columns), z: Math.floor(random() * rows) }];
+  cells[indexOf(stack[0].x, stack[0].z)].visited = true;
+  while (stack.length) {
+    const current = stack[stack.length - 1];
+    const options = directions.map((direction, dir) => ({
+      ...direction, dir,
+      x: current.x + direction.dx,
+      z: current.z + direction.dz
+    })).filter(next =>
+      next.x >= 0 && next.x < columns &&
+      next.z >= 0 && next.z < rows &&
+      !cells[indexOf(next.x, next.z)].visited
+    );
+    if (!options.length) { stack.pop(); continue; }
+    const next = options[Math.floor(random() * options.length)];
+    cells[indexOf(current.x, current.z)].links[next.dir] = true;
+    cells[indexOf(next.x, next.z)].links[next.opposite] = true;
+    cells[indexOf(next.x, next.z)].visited = true;
+    stack.push({ x: next.x, z: next.z });
+  }
+  // Random loops prevent layouts from becoming a single long dead-end chain.
+  for ((let z = 0; z < rows; z++)) {
+    for (let x = 0; x < columns; x++) {
+      const cell = cells[indexOf(x, z)];
+      if (x + 1 < columns && !cell.links[1] && random() < 0.13) {
+        cell.links[1] = true;
+        cells[indexOf(x + 1, z)].links[3] = true;
       }
-      if (blocked) continue;
-
-      const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
-      mesh.position.set(x, 1.425, z);
-      mesh.scale.set(wallWidth, 2.85, wallDepth);
-      // Maze barriers do not cast shadows: this removes a major rendering cost.
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      scene.add(mesh);
-      nightmareMazeMeshes.push(mesh);
-      const collider = {
-        minX: x - wallWidth / 2, maxX: x + wallWidth / 2,
-        minZ: z - wallDepth / 2, maxZ: z + wallDepth / 2,
-        minY: 0, maxY: 2.85, enabled: true
-      };
-      nightmareMazeColliders.push(collider);
-      registerNightmareMazeCollider(collider);
-      const mapWall = { x, z, w: wallWidth, d: wallDepth };
-      mapWalls.push(mapWall);
-      nightmareMazeMapWalls.push(mapWall);
-      nightmareMazeSegments.push({
-        mesh, collider, mapWall, x, z, horizontal, tileSize,
-        baseLength: length, wallThickness,
-        currentHeight: 2.85, fromHeight: 2.85, targetHeight: 2.85,
-        isOpen: false, transitionStart: 0, transitionDuration: 1500
-      });
+      if (z + 1 < rows && !cell.links[2] && random() < 0.13) {
+        cell.links[2] = true;
+        cells[indexOf(x, z + 1)].links[0] = true;
+      }
     }
   }
-  nightmareMazeNextShiftAt = performance.now() + (isMobile ? 12500 : 7600);
+
+  const addWall = (x, z, horizontal, length) => {
+    const wallThickness = 0.28;
+    const wallWidth = horizontal ? length : wallThickness;
+    const wallDepth = horizontal ? wallThickness : length;
+    const minX = x - wallWidth / 2, maxX = x + wallWidth / 2;
+    const minZ = z - wallDepth / 2, maxZ = z + wallDepth / 2;
+    const overlaps = (px, pz, radius) => {
+      const nx = THREE.MathUtils.clamp(px, minX, maxX);
+      const nz = THREE.MathUtils.clamp(pz, minZ, maxZ);
+      return Math.hypot(px - nx, pz - nz) < radius;
+    };
+    if (overlaps(camera.position.x, camera.position.z, 2.8) ||
+        (filmThiefEye.visible && overlaps(filmThiefEye.position.x, filmThiefEye.position.z, 2.2))) return;
+    // Test three points only; do not sample every few centimetres.
+    for (const t of [-0.38, 0, 0.38]) {
+      const px = x + (horizontal ? t * length : 0);
+      const pz = z + (horizontal ? 0 : t * length);
+      if (checkCollision(px, pz, 0.34, 0.24)) return;
+    }
+    const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
+    mesh.position.set(x, 1.425, z);
+    mesh.scale.set(wallWidth, 2.85, wallDepth);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    scene.add(mesh);
+    nightmareMazeMeshes.push(mesh);
+    const collider = {
+      minX, maxX, minZ, maxZ, minY: 0, maxY: 2.85, enabled: true
+    };
+    nightmareMazeColliders.push(collider);
+    registerNightmareMazeCollider(collider);
+    const mapWall = { x, z, w: wallWidth, d: wallDepth };
+    mapWalls.push(mapWall);
+    nightmareMazeMapWalls.push(mapWall);
+    nightmareMazeSegments.push({
+      mesh, collider, mapWall, x, z, horizontal, tileSize: Math.min(cellW, cellH),
+      baseLength: length, wallThickness, currentHeight: 2.85,
+      fromHeight: 2.85, targetHeight: 2.85, isOpen: false,
+      transitionStart: 0, transitionDuration: 1500
+    });
+  };
+
+  const wallLengthX = cellW * 0.92;
+  const wallLengthZ = cellH * 0.92;
+  // Closed edges between adjacent cells become straight, aligned wall runs.
+  for (let z = 0; z < rows; z++) {
+    for (let x = 0; x < columns; x++) {
+      const cell = cells[indexOf(x, z)];
+      const centerX = bounds.minX + (x + 0.5) * cellW;
+      const centerZ = bounds.minZ + (z + 0.5) * cellH;
+      if (z === 0 || !cell.links[0]) {
+        addWall(centerX, centerZ - cellH / 2, true, wallLengthX);
+      }
+      if (x === 0 || !cell.links[3]) {
+        addWall(centerX - cellW / 2, centerZ, false, wallLengthZ);
+      }
+    }
+  }
+  // Close the far edges of the grid.
+  for (let x = 0; x < columns; x++) {
+    const centerX = bounds.minX + (x + 0.5) * cellW;
+    addWall(centerX, bounds.maxZ, true, wallLengthX);
+  }
+  for (let z = 0; z < rows; z++) {
+    const centerZ = bounds.minZ + (z + 0.5) * cellH;
+    addWall(bounds.maxX, centerZ, false, wallLengthZ);
+  }
+
+  nightmareMazeNextShiftAt = performance.now() + (isMobile ? 14500 : 10500);
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
@@ -4250,33 +4303,20 @@ function beginFilmThiefVanish(reason = 'released') {
 }
 
 function moveEyeWithCollision(eye, target, speed, dt) {
-  const horizontalDistance = Math.hypot(target.x - eye.position.x, target.z - eye.position.z);
-  if (horizontalDistance < 0.001) return;
-  const heading = Math.atan2(target.x - eye.position.x, target.z - eye.position.z);
-  const travel = Math.min(horizontalDistance, speed * dt);
-  const steps = Math.max(1, Math.ceil(travel / 0.14));
-  const step = travel / steps;
-  const steeringOffsets = [0, 0.48, -0.48, 0.95, -0.95, 1.42, -1.42, Math.PI];
-
-  for (let stepIndex = 0; stepIndex < steps; stepIndex++) {
-    let best = null;
-    let bestScore = Infinity;
-    const currentDistance = Math.hypot(target.x - eye.position.x, target.z - eye.position.z);
-    for (const offset of steeringOffsets) {
-      const angle = heading + offset;
-      const nextX = eye.position.x + Math.sin(angle) * step;
-      const nextZ = eye.position.z + Math.cos(angle) * step;
-      if (checkCollision(nextX, nextZ, eye.position.y + 0.58, 0.58)) continue;
-      const remaining = Math.hypot(target.x - nextX, target.z - nextZ);
-      const score = remaining + Math.abs(offset) * 0.16;
-      if (score < bestScore) {
-        bestScore = score;
-        best = { x: nextX, z: nextZ };
-      }
-    }
-    if (!best || (bestScore > currentDistance + 0.42 && stepIndex === 0)) break;
-    eye.position.x = best.x;
-    eye.position.z = best.z;
+  const dx = target.x - eye.position.x;
+  const dz = target.z - eye.position.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance < 0.001) return;
+  const step = Math.min(distance, speed * dt);
+  const nextX = eye.position.x + (dx / distance) * step;
+  const nextZ = eye.position.z + (dz / distance) * step;
+  // Route waypoints already follow walkable corridors; only two cheap axis
+  // collision checks are needed as a safety net instead of 8-way steering.
+  if (!checkCollision(nextX, eye.position.z, eye.position.y + 0.58, 0.52)) {
+    eye.position.x = nextX;
+  }
+  if (!checkCollision(eye.position.x, nextZ, eye.position.y + 0.58, 0.52)) {
+    eye.position.z = nextZ;
   }
   eye.position.y += (target.y - eye.position.y) * Math.min(1, dt * 2.8);
 }
@@ -4377,7 +4417,7 @@ function updateNightmareBackupEyes(dt, now) {
     if (!helper.pathRefreshAt || now >= helper.pathRefreshAt) {
       const route = findWheelchairPath(helper.eye.position, helper.target);
       helper.path = route || [];
-      helper.pathRefreshAt = now + 950;
+      helper.pathRefreshAt = now + 1800;
     }
     while (helper.path.length &&
         Math.hypot(
@@ -4419,17 +4459,17 @@ function playNightmareJumpscareSound() {
   const now = context.currentTime;
   const master = context.createGain();
   master.gain.setValueAtTime(0.0001, now);
-  master.gain.exponentialRampToValueAtTime(0.72, now + 0.025);
-  master.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+  master.gain.exponentialRampToValueAtTime(0.9, now + 0.018);
+  master.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
   master.connect(context.destination);
 
   const screech = context.createOscillator();
   const screechGain = context.createGain();
   screech.type = 'sawtooth';
-  screech.frequency.setValueAtTime(760, now);
-  screech.frequency.exponentialRampToValueAtTime(92, now + 0.62);
-  screechGain.gain.setValueAtTime(0.52, now);
-  screechGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.86);
+  screech.frequency.setValueAtTime(1380, now);
+  screech.frequency.exponentialRampToValueAtTime(118, now + 0.78);
+  screechGain.gain.setValueAtTime(0.68, now);
+  screechGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.12);
   screech.connect(screechGain);
   screechGain.connect(master);
   screech.start(now);
@@ -4438,19 +4478,44 @@ function playNightmareJumpscareSound() {
   const impact = context.createOscillator();
   const impactGain = context.createGain();
   impact.type = 'triangle';
-  impact.frequency.setValueAtTime(68, now);
-  impact.frequency.exponentialRampToValueAtTime(34, now + 0.45);
-  impactGain.gain.setValueAtTime(0.4, now);
-  impactGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+  impact.frequency.setValueAtTime(92, now);
+  impact.frequency.exponentialRampToValueAtTime(28, now + 0.62);
+  impactGain.gain.setValueAtTime(0.58, now);
+  impactGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.98);
   impact.connect(impactGain);
   impactGain.connect(master);
   impact.start(now);
-  impact.stop(now + 0.74);
+  impact.stop(now + 1.0);
+
+  // A short filtered noise burst adds the harsh, static-like horror sting.
+  const noiseBuffer = context.createBuffer(1, Math.floor(context.sampleRate * 0.72), context.sampleRate);
+  const noiseData = noiseBuffer.getChannelData(0);
+  for (let index = 0; index < noiseData.length; index++) {
+    noiseData[index] = (Math.random() * 2 - 1) * (1 - index / noiseData.length);
+  }
+  const noiseSource = context.createBufferSource();
+  const noiseFilter = context.createBiquadFilter();
+  const noiseGain = context.createGain();
+  noiseSource.buffer = noiseBuffer;
+  noiseFilter.type = 'bandpass';
+  noiseFilter.frequency.setValueAtTime(1850, now);
+  noiseFilter.frequency.exponentialRampToValueAtTime(360, now + 0.62);
+  noiseFilter.Q.value = 0.8;
+  noiseGain.gain.setValueAtTime(0.0001, now);
+  noiseGain.gain.exponentialRampToValueAtTime(0.38, now + 0.025);
+  noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+  noiseSource.connect(noiseFilter);
+  noiseFilter.connect(noiseGain);
+  noiseGain.connect(master);
+  noiseSource.start(now);
+  noiseSource.stop(now + 0.72);
   window.setTimeout(() => {
     try { master.disconnect(); } catch (_) {}
     try { screech.disconnect(); } catch (_) {}
     try { impact.disconnect(); } catch (_) {}
-  }, 1100);
+    try { noiseSource.disconnect(); } catch (_) {}
+    try { noiseFilter.disconnect(); } catch (_) {}
+  }, 1450);
 }
 
 function triggerNightmareJumpscare() {
@@ -4501,12 +4566,12 @@ function filmThiefHasClearPathTo(target, sampleStep = 0.38) {
 
 function updateFilmThiefSight(target, now) {
   if (now < filmThiefState.sightCheckAt) return;
-  filmThiefState.sightCheckAt = now + 320;
+  filmThiefState.sightCheckAt = now + 620;
   const distance = Math.hypot(
     target.x - filmThiefEye.position.x,
     target.z - filmThiefEye.position.z
   );
-  const canSee = distance <= 52 && filmThiefHasClearPathTo(target, 0.8);
+  const canSee = distance <= 34 && filmThiefHasClearPathTo(target, 1.65);
 
   if (!filmThiefState.lastPlayerSample) {
     filmThiefState.lastPlayerSample = target.clone();
@@ -4524,7 +4589,7 @@ function updateFilmThiefSight(target, now) {
 
   const isMakingNoise = now < (filmThiefState.playerNoiseUntil || 0);
   const isMovingRecently = playerMoving || now < (filmThiefState.playerMovementUntil || 0);
-  const hearingRange = isMakingNoise ? 96 : (isMovingRecently ? 68 : 34);
+  const hearingRange = isMakingNoise ? 46 : (isMovingRecently ? 32 : 16);
   const canHear = distance <= hearingRange;
 
   if (canSee) {
@@ -4551,16 +4616,18 @@ function updateFilmThiefSight(target, now) {
   // Running can be heard from far away. The eye follows an approximate sound
   // position, not the exact player coordinates, until it sees the player again.
   if (canHear && filmThiefState.mode === 'searching' &&
-      now - (filmThiefState.lastHeardEstimateAt || 0) >= 1100) {
-    const noise = isMakingNoise ? 5.5 : (playerMoving ? 8 : 10);
-    const drift = now * 0.00073 + (filmThiefState.reason === 'deleted' ? 1.8 : 0.4);
+      now - (filmThiefState.lastHeardEstimateAt || 0) >= 4200) {
+    // Sound gives a rough direction and a wide uncertainty radius, never a
+    // precise position. A stopped, quiet player can genuinely evade the ghost.
+    const noise = isMakingNoise ? 15 + Math.random() * 7 : (playerMoving ? 18 : 22);
+    const drift = Math.random() * Math.PI * 2;
     const estimate = new THREE.Vector3(
       target.x + Math.cos(drift) * noise,
       target.y,
       target.z + Math.sin(drift) * noise
     );
-    if (filmThiefState.searchTarget.distanceTo(estimate) > 2.2) {
-      filmThiefState.searchTarget.lerp(estimate, 0.42);
+    if (filmThiefState.searchTarget.distanceTo(estimate) > 3.8) {
+      filmThiefState.searchTarget.lerp(estimate, 0.68);
       filmThiefState.lastSeenPosition.copy(filmThiefState.searchTarget);
       filmThiefState.pathRefreshAt = 0;
     }
@@ -4653,7 +4720,7 @@ function updateFilmThief(dt) {
     // receiving live coordinates through walls.
     const route = findWheelchairPath(filmThiefEye.position, destination);
     filmThiefState.path = route || [];
-    filmThiefState.pathRefreshAt = now + (filmThiefState.mode === 'searching' ? 850 : 650);
+    filmThiefState.pathRefreshAt = now + (filmThiefState.mode === 'searching' ? 1650 : 1250);
   }
   while (filmThiefState.path.length &&
       Math.hypot(
