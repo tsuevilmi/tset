@@ -4219,6 +4219,7 @@ function startFilmThief(reason) {
 }
 
 function stopFilmThief() {
+  removeNightmareBackupEyes();
   filmThiefState = null;
   filmThiefEye.visible = false;
   stopNightmareMode();
@@ -4233,6 +4234,7 @@ function beginFilmThiefVanish(reason = 'released') {
     stopNightmareMode();
     return;
   }
+  removeNightmareBackupEyes();
   filmThiefState.mode = 'vanishing';
   filmThiefState.vanishReason = reason;
   filmThiefState.elapsed = 0;
@@ -4245,24 +4247,24 @@ function beginFilmThiefVanish(reason = 'released') {
   publishLocalMultiplayerState();
 }
 
-function moveFilmThiefWithCollision(target, speed, dt) {
-  const horizontalDistance = Math.hypot(target.x - filmThiefEye.position.x, target.z - filmThiefEye.position.z);
+function moveEyeWithCollision(eye, target, speed, dt) {
+  const horizontalDistance = Math.hypot(target.x - eye.position.x, target.z - eye.position.z);
   if (horizontalDistance < 0.001) return;
-  const heading = Math.atan2(target.x - filmThiefEye.position.x, target.z - filmThiefEye.position.z);
+  const heading = Math.atan2(target.x - eye.position.x, target.z - eye.position.z);
   const travel = Math.min(horizontalDistance, speed * dt);
-  const steps = Math.max(1, Math.ceil(travel / 0.10));
+  const steps = Math.max(1, Math.ceil(travel / 0.14));
   const step = travel / steps;
   const steeringOffsets = [0, 0.48, -0.48, 0.95, -0.95, 1.42, -1.42, Math.PI];
 
   for (let stepIndex = 0; stepIndex < steps; stepIndex++) {
     let best = null;
     let bestScore = Infinity;
-    const currentDistance = Math.hypot(target.x - filmThiefEye.position.x, target.z - filmThiefEye.position.z);
+    const currentDistance = Math.hypot(target.x - eye.position.x, target.z - eye.position.z);
     for (const offset of steeringOffsets) {
       const angle = heading + offset;
-      const nextX = filmThiefEye.position.x + Math.sin(angle) * step;
-      const nextZ = filmThiefEye.position.z + Math.cos(angle) * step;
-      if (checkCollision(nextX, nextZ, filmThiefEye.position.y + 0.58, 0.58)) continue;
+      const nextX = eye.position.x + Math.sin(angle) * step;
+      const nextZ = eye.position.z + Math.cos(angle) * step;
+      if (checkCollision(nextX, nextZ, eye.position.y + 0.58, 0.58)) continue;
       const remaining = Math.hypot(target.x - nextX, target.z - nextZ);
       const score = remaining + Math.abs(offset) * 0.16;
       if (score < bestScore) {
@@ -4271,10 +4273,126 @@ function moveFilmThiefWithCollision(target, speed, dt) {
       }
     }
     if (!best || (bestScore > currentDistance + 0.42 && stepIndex === 0)) break;
-    filmThiefEye.position.x = best.x;
-    filmThiefEye.position.z = best.z;
+    eye.position.x = best.x;
+    eye.position.z = best.z;
   }
-  filmThiefEye.position.y += (target.y - filmThiefEye.position.y) * Math.min(1, dt * 2.8);
+  eye.position.y += (target.y - eye.position.y) * Math.min(1, dt * 2.8);
+}
+
+function moveFilmThiefWithCollision(target, speed, dt) {
+  moveEyeWithCollision(filmThiefEye, target, speed, dt);
+}
+
+function removeNightmareBackupEyes() {
+  for (const helper of nightmareBackupEyes) scene.remove(helper.eye);
+  nightmareBackupEyes.length = 0;
+}
+
+function chooseNightmareBackupLureTarget(helper, now) {
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  forward.y = 0;
+  if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
+  forward.normalize();
+  const right = new THREE.Vector3(-forward.z, 0, forward.x);
+  const sideDistance = helper.side * (4.5 + Math.random() * 2.5);
+  const aheadDistance = 6 + Math.random() * 4;
+  const candidates = [
+    camera.position.clone().addScaledVector(forward, aheadDistance).addScaledVector(right, sideDistance),
+    camera.position.clone().addScaledVector(forward, -aheadDistance).addScaledVector(right, sideDistance),
+    camera.position.clone().addScaledVector(right, sideDistance * 1.55)
+  ];
+
+  let chosen = null;
+  for (const candidate of candidates) {
+    if (Math.hypot(candidate.x - camera.position.x, candidate.z - camera.position.z) < 4.5) continue;
+    if (checkCollision(candidate.x, candidate.z, camera.position.y + 0.58, 0.5)) continue;
+    chosen = candidate;
+    break;
+  }
+  if (!chosen) {
+    const angle = Math.atan2(forward.z, forward.x) + helper.side * 0.8;
+    chosen = camera.position.clone().add(new THREE.Vector3(Math.cos(angle) * 6, 0, Math.sin(angle) * 6));
+  }
+
+  helper.target.set(chosen.x, camera.position.y + 0.05, chosen.z);
+  helper.path = [];
+  helper.pathRefreshAt = 0;
+  helper.nextLureAt = now + 4200 + Math.random() * 1800;
+}
+
+function summonNightmareBackupEyes(now) {
+  if (!filmThiefState || filmThiefState.reinforcementsCalled) return;
+  filmThiefState.reinforcementsCalled = true;
+
+  for (const side of [-1, 1]) {
+    const eye = createPursuerEye();
+    scene.add(eye);
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    forward.y = 0;
+    if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
+    forward.normalize();
+    const right = new THREE.Vector3(-forward.z, 0, forward.x);
+    const anchor = filmThiefState.lastSeenPosition || camera.position;
+    const candidates = [
+      anchor.clone().addScaledVector(right, side * 8).addScaledVector(forward, -3),
+      anchor.clone().addScaledVector(right, side * 6).addScaledVector(forward, 4),
+      camera.position.clone().addScaledVector(right, side * 5).addScaledVector(forward, -4)
+    ];
+    let spawn = candidates.find(point =>
+      !checkCollision(point.x, point.z, camera.position.y + 0.58, 0.5) &&
+      Math.hypot(point.x - filmThiefEye.position.x, point.z - filmThiefEye.position.z) > 3.2
+    );
+    if (!spawn) spawn = candidates[candidates.length - 1];
+    eye.position.set(spawn.x, Math.max(1.9, camera.position.y + 0.1), spawn.z);
+    eye.lookAt(camera.position);
+    eye.visible = true;
+
+    const helper = {
+      eye, side,
+      target: new THREE.Vector3(),
+      path: [],
+      pathRefreshAt: 0,
+      nextLureAt: now,
+      elapsed: 0
+    };
+    nightmareBackupEyes.push(helper);
+    chooseNightmareBackupLureTarget(helper, now + side * 180);
+  }
+
+  publishLocalMultiplayerState();
+}
+
+function updateNightmareBackupEyes(dt, now) {
+  for (const helper of nightmareBackupEyes) {
+    helper.elapsed += dt;
+    const distanceToLure = Math.hypot(
+      helper.eye.position.x - helper.target.x,
+      helper.eye.position.z - helper.target.z
+    );
+    if (now >= helper.nextLureAt && distanceToLure < 2.2) {
+      chooseNightmareBackupLureTarget(helper, now);
+    }
+    if (!helper.pathRefreshAt || now >= helper.pathRefreshAt) {
+      const route = findWheelchairPath(helper.eye.position, helper.target);
+      helper.path = route || [];
+      helper.pathRefreshAt = now + 950;
+    }
+    while (helper.path.length &&
+        Math.hypot(
+          helper.path[0].x - helper.eye.position.x,
+          helper.path[0].z - helper.eye.position.z
+        ) < 0.38) {
+      helper.path.shift();
+    }
+    const routePoint = helper.path[0];
+    const destination = routePoint
+      ? new THREE.Vector3(routePoint.x, helper.target.y, routePoint.z)
+      : helper.target;
+    moveEyeWithCollision(helper.eye, destination, 3.25, dt);
+    helper.eye.lookAt(camera.position);
+    helper.eye.rotation.z = Math.sin(helper.elapsed * 5.2 + helper.side) * 0.1;
+    helper.eye.scale.setScalar(0.98 + Math.sin(helper.elapsed * 5.5) * 0.025);
+  }
 }
 
 function showFilmReturnNotice() {
@@ -4549,6 +4667,7 @@ function updateFilmThief(dt) {
   );
   filmThiefEye.rotation.z = Math.sin(filmThiefState.elapsed * 7) * 0.06;
   filmThiefEye.scale.setScalar(0.97 + Math.sin(filmThiefState.elapsed * 8) * 0.025);
+  updateNightmareBackupEyes(dt, now);
 }
 
 function takeFilm(movie) {
