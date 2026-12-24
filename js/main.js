@@ -3909,7 +3909,7 @@ function regenerateNightmareMaze() {
     for (const t of [-0.38, 0, 0.38]) {
       const px = x + (horizontal ? t * length : 0);
       const pz = z + (horizontal ? 0 : t * length);
-      if (checkCollision(px, pz, 0.34, 0.24)) return;
+      if (checkCollision(px, pz, 0.34, 0.24, false)) return;
     }
     const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
     mesh.position.set(x, 1.425, z);
@@ -5849,7 +5849,7 @@ modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); }
 const PLAYER_RADIUS = 0.35;
 const PLAYER_HEIGHT = 1.7;
 
-function checkCollision(x, z, y, radius = PLAYER_RADIUS) {
+function checkCollision(x, z, y, radius = PLAYER_RADIUS, includeNightmareMaze = true) {
   const staticMinCellX = Math.floor((x - radius) / STATIC_COLLISION_CELL_SIZE);
   const staticMaxCellX = Math.floor((x + radius) / STATIC_COLLISION_CELL_SIZE);
   const staticMinCellZ = Math.floor((z - radius) / STATIC_COLLISION_CELL_SIZE);
@@ -5866,19 +5866,21 @@ function checkCollision(x, z, y, radius = PLAYER_RADIUS) {
     }
   }
 
-  const mazeMinX = Math.floor((x - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
-  const mazeMaxX = Math.floor((x + radius) / NIGHTMARE_COLLISION_CELL_SIZE);
-  const mazeMinZ = Math.floor((z - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
-  const mazeMaxZ = Math.floor((z + radius) / NIGHTMARE_COLLISION_CELL_SIZE);
-  for (let cellZ = mazeMinZ; cellZ <= mazeMaxZ; cellZ++) {
-    for (let cellX = mazeMinX; cellX <= mazeMaxX; cellX++) {
-      const bucket = nightmareMazeCollisionGrid.get(`${cellX},${cellZ}`);
-      if (!bucket) continue;
-      for (const c of bucket) {
-        if (c.enabled === false) continue;
-        if (x + radius > c.minX && x - radius < c.maxX &&
-            z + radius > c.minZ && z - radius < c.maxZ &&
-            y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
+  if (includeNightmareMaze) {
+    const mazeMinX = Math.floor((x - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+    const mazeMaxX = Math.floor((x + radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+    const mazeMinZ = Math.floor((z - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+    const mazeMaxZ = Math.floor((z + radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+    for (let cellZ = mazeMinZ; cellZ <= mazeMaxZ; cellZ++) {
+      for (let cellX = mazeMinX; cellX <= mazeMaxX; cellX++) {
+        const bucket = nightmareMazeCollisionGrid.get(`${cellX},${cellZ}`);
+        if (!bucket) continue;
+        for (const c of bucket) {
+          if (c.enabled === false) continue;
+          if (x + radius > c.minX && x - radius < c.maxX &&
+              z + radius > c.minZ && z - radius < c.maxZ &&
+              y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
+        }
       }
     }
   }
