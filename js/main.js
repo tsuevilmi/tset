@@ -9,6 +9,7 @@ const loadingEl = document.getElementById('loading');
 const nightmareTimerElement = document.getElementById('nightmareTimer');
 const nightmareStaminaElement = document.getElementById('nightmareStamina');
 const nightmareStaminaFill = document.getElementById('nightmareStaminaFill');
+const nightmareJumpscareElement = document.getElementById('nightmareJumpscare');
 const { GALLERY, paintings, MOVIES } = await loadGalleryData();
 
 /* =========================================================
@@ -3543,6 +3544,7 @@ function createPursuerEye() {
 const filmThiefEye = createPursuerEye();
 scene.add(filmThiefEye);
 const remoteFilmThiefEyes = new Map();
+const nightmareBackupEyes = [];
 let filmThiefState = null;
 let filmReturnNotice = null;
 let filmReturnNoticeTimer = null;
@@ -3561,6 +3563,8 @@ let nightmareSavedMobileShadows = null;
 let nightmareStamina = 1;
 let nightmareStaminaUsed = false;
 let nightmareStaminaLastPercent = -1;
+let nightmareStaminaBarVisible = false;
+let nightmareJumpscareTimer = null;
 const nightmareMazeMeshes = [];
 const nightmareMazeSegments = [];
 const nightmareMazeAnimatingSegments = [];
@@ -3611,8 +3615,14 @@ function getFilmThiefMapMarkers() {
   if (filmThiefEye.visible && filmThiefState) {
     markers.push({ x: filmThiefEye.position.x, z: filmThiefEye.position.z });
   }
+  for (const helper of nightmareBackupEyes) {
+    if (helper.eye.visible) markers.push({ x: helper.eye.position.x, z: helper.eye.position.z });
+  }
   for (const remote of remoteFilmThiefEyes.values()) {
     if (remote.eye.visible) markers.push({ x: remote.eye.position.x, z: remote.eye.position.z });
+    for (const helper of remote.backups || []) {
+      if (helper.eye.visible) markers.push({ x: helper.eye.position.x, z: helper.eye.position.z });
+    }
   }
   return markers;
 }
@@ -3629,22 +3639,43 @@ function syncRemoteFilmThiefEyes(records) {
     if (!remote) {
       const eye = createPursuerEye();
       scene.add(eye);
-      remote = { eye, target: new THREE.Vector3(), mode: 'chasing', elapsed: 0 };
+      remote = { eye, target: new THREE.Vector3(), mode: 'chasing', elapsed: 0, backups: [] };
       remoteFilmThiefEyes.set(id, remote);
     }
     remote.target.set(Number(state.x), Number(state.y) || 2, Number(state.z));
-    if (state.mode === 'vanishing' && remote.mode !== 'vanishing') {
-      remote.mode = 'vanishing';
-      remote.elapsed = 0;
-    } else if (state.mode !== 'vanishing') {
-      remote.mode = 'chasing';
+    const nextMode = state.mode === 'vanishing'
+      ? 'vanishing'
+      : (state.mode === 'searching' ? 'searching' : 'chasing');
+    if (nextMode !== remote.mode) {
+      remote.mode = nextMode;
       remote.elapsed = 0;
     }
     remote.eye.visible = !(remote.mode === 'vanishing' && remote.elapsed >= 1.15);
+
+    const backupStates = Array.isArray(state.backupEyes) ? state.backupEyes.slice(0, 2) : [];
+    while (remote.backups.length < backupStates.length) {
+      const helperEye = createPursuerEye();
+      scene.add(helperEye);
+      remote.backups.push({ eye: helperEye, target: new THREE.Vector3() });
+    }
+    while (remote.backups.length > backupStates.length) {
+      const helper = remote.backups.pop();
+      scene.remove(helper.eye);
+    }
+    for (let index = 0; index < backupStates.length; index++) {
+      const backup = backupStates[index];
+      const helper = remote.backups[index];
+      helper.target.set(
+        Number(backup.x) || 0,
+        Number(backup.y) || 2,
+        Number(backup.z) || 0
+      );
+    }
   }
   for (const [id, remote] of remoteFilmThiefEyes) {
     if (activeIds.has(id)) continue;
     scene.remove(remote.eye);
+    for (const helper of remote.backups || []) scene.remove(helper.eye);
     remoteFilmThiefEyes.delete(id);
   }
 }
@@ -3670,6 +3701,12 @@ function updateRemoteFilmThiefEyes(dt) {
     } else {
       eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length) * 0.08;
       eye.scale.setScalar(0.96 + Math.sin(performance.now() * 0.006) * 0.035);
+    }
+    for (let index = 0; index < (remote.backups || []).length; index++) {
+      const helper = remote.backups[index];
+      helper.eye.position.lerp(helper.target, 1 - Math.exp(-dt * 10));
+      helper.eye.lookAt(target.x, target.y + 1.05, target.z);
+      helper.eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length + index * 2.2) * 0.1;
     }
   }
 }
@@ -3999,17 +4036,23 @@ function updateNightmareStamina(dt, isMoving, runRequested) {
     nightmareStamina = Math.min(1, nightmareStamina + dt / 7.5);
   }
 
+  if (!nightmareStaminaBarVisible && nightmareStaminaUsed && nightmareStamina < 0.995) {
+    nightmareStaminaBarVisible = true;
+    nightmareStaminaElement?.classList.add('show');
+  } else if (nightmareStaminaBarVisible && nightmareStamina >= 0.999) {
+    nightmareStamina = 1;
+    nightmareStaminaUsed = false;
+    nightmareStaminaBarVisible = false;
+    nightmareStaminaElement?.classList.remove('show', 'exhausted');
+  }
+
   const percent = Math.round(nightmareStamina * 100);
-  if (nightmareStaminaElement) {
-    const shouldShow = nightmareStaminaUsed && (percent < 100 || runRequested);
-    nightmareStaminaElement.classList.toggle('show', shouldShow);
-    if (percent !== nightmareStaminaLastPercent) {
-      nightmareStaminaLastPercent = percent;
-      if (nightmareStaminaFill) {
-        nightmareStaminaFill.style.transform = `scaleX(${nightmareStamina.toFixed(3)})`;
-      }
-      nightmareStaminaElement.setAttribute('aria-valuenow', String(percent));
+  if (nightmareStaminaElement && percent !== nightmareStaminaLastPercent) {
+    nightmareStaminaLastPercent = percent;
+    if (nightmareStaminaFill) {
+      nightmareStaminaFill.style.transform = `scaleX(${nightmareStamina.toFixed(3)})`;
     }
+    nightmareStaminaElement.setAttribute('aria-valuenow', String(percent));
     nightmareStaminaElement.classList.toggle('exhausted', percent <= 15);
   }
   return runRequested && isMoving && nightmareStamina > 0.001;
@@ -4019,6 +4062,7 @@ function resetNightmareStamina() {
   nightmareStamina = 1;
   nightmareStaminaUsed = false;
   nightmareStaminaLastPercent = -1;
+  nightmareStaminaBarVisible = false;
   if (nightmareStaminaElement) {
     nightmareStaminaElement.classList.remove('show', 'exhausted');
     nightmareStaminaElement.setAttribute('aria-valuenow', '100');
@@ -4160,7 +4204,11 @@ function startFilmThief(reason) {
     searchTarget: camera.position.clone(),
     sightCheckAt: 0,
     searchStartedAt: 0,
-    nextSearchAt: 0
+    nextSearchAt: 0,
+    lastPlayerSample: camera.position.clone(),
+    lastPlayerSampleAt: performance.now(),
+    playerNoiseUntil: 0,
+    reinforcementsCalled: false
   };
   startNightmareMode();
   if (isMobile && !mobile.runToggle) {
@@ -4244,11 +4292,66 @@ function showFilmReturnNotice() {
   }, 4200);
 }
 
+function playNightmareJumpscareSound() {
+  const context = ensureNightmareAudioContext();
+  if (!context) return;
+  context.resume().catch(() => {});
+  const now = context.currentTime;
+  const master = context.createGain();
+  master.gain.setValueAtTime(0.0001, now);
+  master.gain.exponentialRampToValueAtTime(0.72, now + 0.025);
+  master.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+  master.connect(context.destination);
+
+  const screech = context.createOscillator();
+  const screechGain = context.createGain();
+  screech.type = 'sawtooth';
+  screech.frequency.setValueAtTime(760, now);
+  screech.frequency.exponentialRampToValueAtTime(92, now + 0.62);
+  screechGain.gain.setValueAtTime(0.52, now);
+  screechGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.86);
+  screech.connect(screechGain);
+  screechGain.connect(master);
+  screech.start(now);
+  screech.stop(now + 0.9);
+
+  const impact = context.createOscillator();
+  const impactGain = context.createGain();
+  impact.type = 'triangle';
+  impact.frequency.setValueAtTime(68, now);
+  impact.frequency.exponentialRampToValueAtTime(34, now + 0.45);
+  impactGain.gain.setValueAtTime(0.4, now);
+  impactGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+  impact.connect(impactGain);
+  impactGain.connect(master);
+  impact.start(now);
+  impact.stop(now + 0.74);
+  window.setTimeout(() => {
+    try { master.disconnect(); } catch (_) {}
+    try { screech.disconnect(); } catch (_) {}
+    try { impact.disconnect(); } catch (_) {}
+  }, 1100);
+}
+
+function triggerNightmareJumpscare() {
+  if (!nightmareJumpscareElement) return;
+  if (nightmareJumpscareTimer) window.clearTimeout(nightmareJumpscareTimer);
+  nightmareJumpscareElement.classList.remove('active');
+  void nightmareJumpscareElement.offsetWidth;
+  nightmareJumpscareElement.classList.add('active');
+  playNightmareJumpscareSound();
+  nightmareJumpscareTimer = window.setTimeout(() => {
+    nightmareJumpscareElement.classList.remove('active');
+    nightmareJumpscareTimer = null;
+  }, 1180);
+}
+
 function finishFilmTheft() {
   if (!heldFilm) {
     beginFilmThiefVanish('released');
     return;
   }
+  triggerNightmareJumpscare();
   if (heldFilmGroup && heldFilmGroup.parent === scene && !isMovieDeleted(heldFilm)) {
     heldFilmGroup.visible = true;
   }
@@ -4278,15 +4381,34 @@ function filmThiefHasClearPathTo(target, sampleStep = 0.38) {
 
 function updateFilmThiefSight(target, now) {
   if (now < filmThiefState.sightCheckAt) return;
-  filmThiefState.sightCheckAt = now + 260;
+  filmThiefState.sightCheckAt = now + 320;
   const distance = Math.hypot(
     target.x - filmThiefEye.position.x,
     target.z - filmThiefEye.position.z
   );
-  const canSee = distance <= 24 && filmThiefHasClearPathTo(target, 0.42);
+  const canSee = distance <= 52 && filmThiefHasClearPathTo(target, 0.52);
+
+  if (!filmThiefState.lastPlayerSample) {
+    filmThiefState.lastPlayerSample = target.clone();
+    filmThiefState.lastPlayerSampleAt = now;
+  }
+  let playerMoving = false;
+  if (now - filmThiefState.lastPlayerSampleAt >= 420) {
+    playerMoving = Math.hypot(
+      target.x - filmThiefState.lastPlayerSample.x,
+      target.z - filmThiefState.lastPlayerSample.z
+    ) > 0.32;
+    filmThiefState.lastPlayerSample.copy(target);
+    filmThiefState.lastPlayerSampleAt = now;
+  }
+
+  const isMakingNoise = now < (filmThiefState.playerNoiseUntil || 0);
+  const hearingRange = isMakingNoise ? 96 : (playerMoving ? 68 : 34);
+  const canHear = distance <= hearingRange;
 
   if (canSee) {
     filmThiefState.lastSeenPosition.copy(target);
+    filmThiefState.searchTarget.copy(target);
     if (filmThiefState.mode === 'searching') {
       filmThiefState.mode = 'chasing';
       filmThiefState.searchStartedAt = 0;
@@ -4300,15 +4422,33 @@ function updateFilmThiefSight(target, now) {
     filmThiefState.mode = 'searching';
     filmThiefState.searchStartedAt = now;
     filmThiefState.searchTarget.copy(filmThiefState.lastSeenPosition);
-    filmThiefState.nextSearchAt = now + 1800;
+    filmThiefState.nextSearchAt = now + 1200;
     filmThiefState.pathRefreshAt = 0;
     publishLocalMultiplayerState();
+  }
+
+  // Running can be heard from far away. The eye follows an approximate sound
+  // position, not the exact player coordinates, until it sees the player again.
+  if (canHear && filmThiefState.mode === 'searching') {
+    const noise = isMakingNoise ? 5.5 : (playerMoving ? 8 : 10);
+    const drift = now * 0.00073 + (filmThiefState.reason === 'deleted' ? 1.8 : 0.4);
+    const estimate = new THREE.Vector3(
+      target.x + Math.cos(drift) * noise,
+      target.y,
+      target.z + Math.sin(drift) * noise
+    );
+    if (filmThiefState.searchTarget.distanceTo(estimate) > 2.2) {
+      filmThiefState.searchTarget.lerp(estimate, 0.42);
+      filmThiefState.lastSeenPosition.copy(filmThiefState.searchTarget);
+      filmThiefState.pathRefreshAt = 0;
+    }
+    filmThiefState.lastHeardAt = now;
   }
 }
 
 function chooseFilmThiefSearchPoint(now) {
   const elapsed = Math.max(0, now - filmThiefState.searchStartedAt);
-  const radius = Math.min(10, 3.5 + elapsed * 0.00035);
+  const radius = Math.min(18, 5 + elapsed * 0.0007);
   for (let attempt = 0; attempt < 8; attempt++) {
     const angle = Math.random() * Math.PI * 2;
     const distance = radius * (0.45 + Math.random() * 0.55);
@@ -4358,6 +4498,12 @@ function updateFilmThief(dt) {
   );
 
   updateFilmThiefSight(playerTarget, now);
+  if (filmThiefState.mode === 'searching' &&
+      filmThiefState.searchStartedAt &&
+      !filmThiefState.reinforcementsCalled &&
+      now - filmThiefState.searchStartedAt >= 120000) {
+    summonNightmareBackupEyes(now);
+  }
   if (filmThiefState.mode === 'chasing' &&
       filmThiefEye.position.distanceTo(playerTarget) <= 0.92 &&
       filmThiefHasClearPathTo(playerTarget)) {
@@ -5407,6 +5553,10 @@ function updateMovement(dt) {
   const isRunning = isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight']);
   const isMoving = Math.hypot(inputX, inputZ) > 0.05 || Math.abs(inputY) > 0.05;
   const canRun = updateNightmareStamina(dt, isMoving, isRunning);
+  if (nightmareModeActive && filmThiefState && filmThiefState.mode !== 'vanishing' && isMoving) {
+    const noiseDuration = isRunning && canRun ? 2600 : 1250;
+    filmThiefState.playerNoiseUntil = performance.now() + noiseDuration;
+  }
   const runMultiplier = isRunning && (!nightmareModeActive || canRun) ? 2.0 : 1.0;
   
   const baseSpeed = flyMode ? 10 : (isSitting ? 2.5 : 4.5);
@@ -5465,7 +5615,12 @@ const multiplayerSystem = createMultiplayerSystem({
       reason: filmThiefState.reason || 'leaving',
       x: filmThiefEye.position.x,
       y: filmThiefEye.position.y,
-      z: filmThiefEye.position.z
+      z: filmThiefEye.position.z,
+      backupEyes: nightmareBackupEyes.map(helper => ({
+        x: helper.eye.position.x,
+        y: helper.eye.position.y,
+        z: helper.eye.position.z
+      }))
     } : null,
     nightmare: !!(filmThiefState && filmThiefState.mode !== 'vanishing'),
     cinema: getLocalCinemaSyncState(),
