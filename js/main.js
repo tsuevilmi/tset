@@ -1532,6 +1532,108 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
   });
 }
 
+
+function createRuntimeArtistHall(artist, totalPaintings) {
+  const roomSize = getRoomSize(totalPaintings);
+  if (roomSize > maxRoomSize) return null;
+
+  let cell = null;
+  for (let row = 0; row < GRID_ROWS && !cell; row++) {
+    for (let col = 0; col < GRID_COLS; col++) {
+      if (row === Math.floor(GRID_ROWS / 2) && col === Math.floor(GRID_COLS / 2)) continue;
+      if (hallData.some(item => item.row === row && item.col === col)) continue;
+      cell = { row, col };
+      break;
+    }
+  }
+  if (!cell) return null;
+
+  const hx = (cell.col - Math.floor(GRID_COLS / 2)) * CELL_SIZE;
+  const hz = (cell.row - Math.floor(GRID_ROWS / 2)) * CELL_SIZE;
+  const roomHalf = roomSize / 2;
+  const colorIndex = artistHalls.length % HALL_PALETTE.length;
+  const accentColor = HALL_PALETTE[colorIndex];
+  const accentCss = HALL_PALETTE_CSS[colorIndex];
+  const data = {
+    artist, hx, hz, row: cell.row, col: cell.col,
+    roomSize, roomHalf, numPaintings: totalPaintings, accentColor, accentCss
+  };
+
+  const seg = (roomSize - DOOR_W) / 2;
+  const wallOffset = roomHalf - seg / 2;
+  makeWall(hx - wallOffset, hz - roomHalf, seg, WALL_T);
+  makeWall(hx + wallOffset, hz - roomHalf, seg, WALL_T);
+  makeWall(hx - wallOffset, hz + roomHalf, seg, WALL_T);
+  makeWall(hx + wallOffset, hz + roomHalf, seg, WALL_T);
+  makeWall(hx - roomHalf, hz - wallOffset, WALL_T, seg);
+  makeWall(hx - roomHalf, hz + wallOffset, WALL_T, seg);
+  makeWall(hx + roomHalf, hz - wallOffset, WALL_T, seg);
+  makeWall(hx + roomHalf, hz + wallOffset, WALL_T, seg);
+  addHallWayfinding(hx, hz, roomHalf, accentColor);
+
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 1024; signCanvas.height = 300;
+  const ctx = signCanvas.getContext('2d');
+  ctx.fillStyle = '#fbfaf7'; ctx.fillRect(0, 0, 1024, 300);
+  ctx.fillStyle = accentCss; ctx.fillRect(0, 0, 1024, 22);
+  ctx.strokeStyle = '#d7d1c7'; ctx.lineWidth = 5; ctx.strokeRect(12, 12, 1000, 276);
+  ctx.fillStyle = '#252321'; ctx.font = 'bold 68px Courier New';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const displayArtist = artist.toUpperCase();
+  let signFont = 68;
+  while (ctx.measureText(displayArtist).width > 900 && signFont > 34) {
+    signFont -= 2; ctx.font = `bold ${signFont}px Courier New`;
+  }
+  ctx.fillText(displayArtist, 512, 150);
+  ctx.fillStyle = '#77716a'; ctx.font = '28px Courier New';
+  ctx.fillText(`${totalPaintings} WORKS  /  COLLECTION`, 512, 238);
+  const signTexture = new THREE.CanvasTexture(signCanvas);
+  signTexture.minFilter = THREE.LinearFilter;
+  signTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.0, 0.88),
+    new THREE.MeshBasicMaterial({ map: signTexture })
+  );
+  sign.position.set(hx, 3.85, hz - roomHalf - 1.55);
+  scene.add(sign);
+
+  const benchGroup = new THREE.Group();
+  benchGroup.position.set(hx, 0, hz);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.7), benchMat);
+  seat.position.y = 0.5; seat.castShadow = true; benchGroup.add(seat);
+  const legGeo = new THREE.BoxGeometry(0.08, 0.5, 0.08);
+  [[-1,-0.28],[1,-0.28],[-1,0.28],[1,0.28]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(legGeo, benchLegMat);
+    leg.position.set(lx, 0.25, lz); leg.castShadow = true; benchGroup.add(leg);
+  });
+  const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.5, 0.08), benchMat);
+  back.position.set(0, 0.75, -0.31); back.castShadow = true; benchGroup.add(back);
+  scene.add(benchGroup);
+  benchPositions.push({ x: hx, z: hz, sitX: hx, sitZ: hz + 0.04 });
+  mapBenches.push({ x: hx, z: hz });
+
+  const panel = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.8, 1.05),
+    new THREE.MeshBasicMaterial({ color: 0xfff8e9 })
+  );
+  panel.rotation.x = -Math.PI / 2;
+  panel.position.set(hx, ROOM_H - 0.12, hz);
+  scene.add(panel);
+  const light = new THREE.PointLight(0xfff4e3, 1.05, roomSize * 1.65, 1.35);
+  light.position.set(hx, ROOM_H - 0.55, hz);
+  scene.add(light);
+
+  mapHalls.push({ x: hx, z: hz, w: roomSize, d: roomSize, artist, color: accentCss });
+  hallData.push(data);
+  artists.push(artist);
+  roomSizes.push(roomSize);
+  const hall = { artist, x: hx, z: hz, roomSize, roomHalf, paintings: GALLERY[artist] };
+  artistHalls.push(hall);
+  hallByArtist.set(artist, hall);
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
+  return hall;
+}
+
 hallData.forEach((data) => {
   const { artist, hx, hz, roomSize, roomHalf, accentColor, accentCss } = data;
 
