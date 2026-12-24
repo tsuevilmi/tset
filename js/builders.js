@@ -154,6 +154,7 @@ export function createBuilders(scene, camera) {
       } else if (elapsed <= approachDuration + workDuration) {
         const workProgress = THREE.MathUtils.clamp((elapsed - approachDuration) / workDuration, 0, 1);
         if (active.animate) active.animate(workProgress);
+        if (workProgress >= 1) active.workCompleted = true;
         const orbit = elapsed * 1.15 + eye.phase;
         eye.root.position.set(
           target.x + Math.cos(orbit) * 0.9,
