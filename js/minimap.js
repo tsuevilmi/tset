@@ -33,6 +33,7 @@ export function createMinimap({
 
     ctx.fillStyle = '#827e76';
     walls.forEach(wall => {
+      if (wall.enabled === false) return;
       const x = cx + wall.x * scale;
       const y = cy + wall.z * scale;
       const w = Math.max(wall.w * scale, 1.2);
