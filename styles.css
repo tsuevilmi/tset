@@ -327,3 +327,19 @@
 
 /* Allow the drop control to receive touch events above the look area. */
 #filmStatus #dropFilmButton { pointer-events:auto; touch-action:manipulation; cursor:pointer; }
+
+
+/* Notice shown after the black eye takes a film reel. */
+.film-return-notice {
+  position:fixed; top:calc(env(safe-area-inset-top, 0px) + 22px); left:50%; z-index:260;
+  max-width:min(92vw, 560px); padding:14px 20px; border:1px solid rgba(190,35,48,.85);
+  border-radius:5px; background:rgba(8,7,10,.94); color:#fff0ed;
+  font:700 14px/1.35 'Courier New',monospace; letter-spacing:.6px; text-align:center;
+  box-shadow:0 8px 34px rgba(0,0,0,.48), 0 0 20px rgba(160,0,20,.25);
+  opacity:0; pointer-events:none; transform:translate(-50%,-10px);
+  transition:opacity .22s ease, transform .22s ease;
+}
+.film-return-notice.show { opacity:1; transform:translate(-50%,0); }
+@media (max-width: 700px) {
+  .film-return-notice { top:calc(env(safe-area-inset-top, 0px) + 12px); padding:12px 14px; font-size:12px; }
+}
