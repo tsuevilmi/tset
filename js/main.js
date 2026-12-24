@@ -436,9 +436,11 @@ floorMat.needsUpdate = true;
 
 const floor = new THREE.Mesh(new THREE.BoxGeometry(BUILDING_W, 0.2, BUILDING_D), floorMat);
 floor.position.set(BUILDING_CENTER_X, -0.1, 0); floor.receiveShadow = true; scene.add(floor);
+const floorSurfaces = [floor];
 
 const ceil = new THREE.Mesh(new THREE.BoxGeometry(BUILDING_W, 0.2, BUILDING_D), ceilMat);
 ceil.position.set(BUILDING_CENTER_X, ROOM_H, 0); scene.add(ceil);
+const ceilingSurfaces = [ceil];
 
 // === ВНЕШНИЕ СТЕНЫ ===
 function makeWall(x, z, w, d, h = ROOM_H) {
@@ -559,6 +561,7 @@ secretFloor.position.set(secretX, 0.035, secretRoomZ);
 secretFloor.castShadow = false;
 secretFloor.receiveShadow = false;
 scene.add(secretFloor);
+floorSurfaces.push(secretFloor);
 
 const secretRoomWallMat = new THREE.MeshBasicMaterial({ color: 0x111217, side: THREE.DoubleSide, toneMapped: false });
 const secretCeiling = new THREE.Mesh(
@@ -567,6 +570,7 @@ const secretCeiling = new THREE.Mesh(
 secretCeiling.rotation.x = Math.PI / 2;
 secretCeiling.position.set(secretX, 3.2, secretRoomZ);
 scene.add(secretCeiling);
+ceilingSurfaces.push(secretCeiling);
 
 // Потайные стены физически закрывают комнату, но не попадают в мини-карту.
 makeCinemaWall(secretX, secretBackZ, secretRoomWidth, WALL_T, 3.2, false);
@@ -1173,10 +1177,12 @@ const cinemaCarpet = new THREE.Mesh(new THREE.PlaneGeometry(CINEMA_W, CINEMA_D),
 cinemaCarpet.rotation.x = -Math.PI / 2;
 cinemaCarpet.position.set(CINEMA_CENTER_X, 0.014, 0);
 scene.add(cinemaCarpet);
+floorSurfaces.push(cinemaCarpet);
 const cinemaCeiling = new THREE.Mesh(new THREE.PlaneGeometry(CINEMA_W, CINEMA_D), cinemaCeilingMat);
 cinemaCeiling.rotation.x = -Math.PI / 2;
 cinemaCeiling.position.set(CINEMA_CENTER_X, ROOM_H - 0.105, 0);
 scene.add(cinemaCeiling);
+ceilingSurfaces.push(cinemaCeiling);
 mapHalls.push({ x: CINEMA_CENTER_X, z: 0, w: CINEMA_W, d: CINEMA_D, artist: 'CINEMA', color: '#383943' });
 
 // Табличка над проходом.
@@ -2889,7 +2895,21 @@ function setFlyMode(enabled) {
   return flyMode;
 }
 
-installCheats({ setFlyMode });
+function setFloorVisible(visible) {
+  const nextVisible = visible === true;
+  // Visibility is changed only on this client; no multiplayer state is published.
+  floorSurfaces.forEach(surface => { surface.visible = nextVisible; });
+  return nextVisible;
+}
+
+function setCeilingVisible(visible) {
+  const nextVisible = visible === true;
+  // Visibility is changed only on this client; no multiplayer state is published.
+  ceilingSurfaces.forEach(surface => { surface.visible = nextVisible; });
+  return nextVisible;
+}
+
+installCheats({ setFlyMode, setFloorVisible, setCeilingVisible });
 
 addEventListener('keydown', e => {
   if (e.code === 'KeyM' && !e.repeat && gameStarted &&
