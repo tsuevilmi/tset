@@ -749,12 +749,14 @@ function addEyeBarWall(x, z, width, depth) {
 }
 
 // Пол и потолок не видны из кинозала: между ними и залом остаётся сплошная стена.
+// Пол заходит под основание стен с небольшим запасом: так по периметру
+// не остаётся открытых полос даже из-за погрешностей растеризации.
 const eyeBarFloor = new THREE.Mesh(
-  new THREE.PlaneGeometry(EYE_BAR_WIDTH - EYE_BAR_WALL * 2, EYE_BAR_DEPTH - EYE_BAR_WALL * 2),
+  new THREE.PlaneGeometry(EYE_BAR_WIDTH + 0.08, EYE_BAR_DEPTH + 0.08),
   eyeBarFloorMat
 );
 eyeBarFloor.rotation.x = -Math.PI / 2;
-eyeBarFloor.position.set(EYE_BAR_CENTER_X, 0.025, EYE_BAR_CENTER_Z);
+eyeBarFloor.position.set(EYE_BAR_CENTER_X, 0.035, EYE_BAR_CENTER_Z);
 eyeBarFloor.receiveShadow = false;
 scene.add(eyeBarFloor);
 floorSurfaces.push(eyeBarFloor);
@@ -894,51 +896,60 @@ for (let index = 0; index < eyeBarTableCenters.length; index++) {
   }
 }
 
-// Friendly round eyes instead of the red nightmare pursuer model.
-const eyeBarBallMat = new THREE.MeshStandardMaterial({
-  color: 0xf2f5ff, roughness: 0.24, metalness: 0.04
-});
-const eyeBarIrisMaterials = [
-  new THREE.MeshStandardMaterial({ color: 0x25e9ff, emissive: 0x0b819a, emissiveIntensity: 0.75, roughness: 0.23, metalness: 0.12 }),
-  new THREE.MeshStandardMaterial({ color: 0xff55c8, emissive: 0x8c155f, emissiveIntensity: 0.72, roughness: 0.23, metalness: 0.1 }),
-  new THREE.MeshStandardMaterial({ color: 0xb9ff7d, emissive: 0x477f26, emissiveIntensity: 0.68, roughness: 0.22, metalness: 0.1 })
+// Use the exact same cubic eye rig as the pursuer, but with a soft
+// pastel shell, colorful bezel and no hostile red aura.
+const eyeBarFriendlyPalettes = [
+  {
+    edge: 0x52dff0, shell: 0xe7f7ff, bezel: 0x43d9ef,
+    bezelGlow: 0x115e70, pupil: 0x102d3a
+  },
+  {
+    edge: 0xff8bd5, shell: 0xffeff8, bezel: 0xff80cd,
+    bezelGlow: 0x70264f, pupil: 0x35172d
+  },
+  {
+    edge: 0xffd58b, shell: 0xfff5df, bezel: 0xffcc75,
+    bezelGlow: 0x73501d, pupil: 0x38270f
+  }
 ];
-const eyeBarPupilMat = new THREE.MeshBasicMaterial({ color: 0x090b18 });
-const eyeBarGlintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-const eyeBarIrisRingMats = [eyeBarCyanMat, eyeBarPinkMat, eyeBarGoldMat];
+const eyeBarFriendlyMaterials = eyeBarFriendlyPalettes.map(palette => ({
+  shell: new THREE.MeshPhysicalMaterial({
+    color: palette.shell, roughness: 0.24, metalness: 0.08,
+    clearcoat: 0.9, emissive: 0x10202b, emissiveIntensity: 0.12
+  }),
+  edge: new THREE.LineBasicMaterial({ color: palette.edge }),
+  bezel: new THREE.MeshStandardMaterial({
+    color: palette.bezel, emissive: palette.bezelGlow,
+    emissiveIntensity: 0.55, roughness: 0.3, metalness: 0.14
+  }),
+  pupil: new THREE.MeshBasicMaterial({ color: palette.pupil }),
+  glint: new THREE.MeshBasicMaterial({ color: 0xffffff })
+}));
 
 function createEyeBarEye(scale = 1, irisIndex = 0) {
-  const root = new THREE.Group();
-  const eyeball = new THREE.Mesh(
-    new THREE.SphereGeometry(0.48, 20, 16),
-    eyeBarBallMat
-  );
-  root.add(eyeball);
-  const iris = new THREE.Mesh(
-    new THREE.SphereGeometry(0.235, 16, 12),
-    eyeBarIrisMaterials[irisIndex % eyeBarIrisMaterials.length]
-  );
-  iris.position.set(0, 0, 0.392);
-  root.add(iris);
-  const pupil = new THREE.Mesh(
-    new THREE.SphereGeometry(0.115, 14, 10),
-    eyeBarPupilMat
-  );
-  pupil.position.set(0, 0, 0.575);
-  root.add(pupil);
-  const glint = new THREE.Mesh(
-    new THREE.SphereGeometry(0.055, 10, 8),
-    eyeBarGlintMat
-  );
-  glint.position.set(-0.075, 0.09, 0.66);
-  root.add(glint);
-  const irisRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.252, 0.024, 6, 28),
-    eyeBarIrisRingMats[irisIndex % eyeBarIrisRingMats.length]
-  );
-  irisRing.position.z = 0.405;
-  root.add(irisRing);
+  const palette = eyeBarFriendlyMaterials[irisIndex % eyeBarFriendlyMaterials.length];
+  const root = createPursuerEye(false);
+  const phaseVisual = root.userData.phaseVisual;
+
+  // The red glow belongs only to the hostile pursuer, never to bar visitors.
+  for (const child of [...phaseVisual.children]) {
+    if (child.isSprite) {
+      phaseVisual.remove(child);
+      continue;
+    }
+    if (child.isLineSegments) {
+      child.material = palette.edge;
+    } else if (child.isMesh) {
+      if (child.geometry === thiefCubeGeometry) child.material = palette.shell;
+      else if (child.geometry === thiefBezelGeometry) child.material = palette.bezel;
+      else if (child.geometry === thiefPupilGeometry) child.material = palette.pupil;
+      else if (child.geometry === thiefGlintGeometry) child.material = palette.glint;
+    }
+  }
+
+  root.visible = true;
   root.scale.setScalar(scale);
+  root.userData.friendly = true;
   scene.add(root);
   return root;
 }
