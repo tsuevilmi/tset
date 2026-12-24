@@ -2858,7 +2858,8 @@ const drawMinimap = createMinimap({
   getYaw: () => yaw,
   isInsideSecretRoom,
   getRemotePlayers: () => multiplayerSystem.remotePlayers,
-  getLocalPlayerColor: () => multiplayerSystem.playerColor
+  getLocalPlayerColor: () => multiplayerSystem.playerColor,
+  getFilmThiefMarkers: () => getFilmThiefMapMarkers()
 });
 
 /* =========================================================
@@ -3474,52 +3475,302 @@ function makeHandReel() {
 }
 heldReelVisual = makeHandReel();
 
-const filmThiefEye = new THREE.Group();
-const thiefBodyMaterial = new THREE.MeshStandardMaterial({
-  color: 0x030306, roughness: 0.2, metalness: 0.18,
-  emissive: 0x180008, emissiveIntensity: 0.65
+// Use the exact cubic eye design from js/builders.js: black cube, dark bezel,
+// square red pupil and a small white glint.
+const thiefCubeGeometry = new THREE.BoxGeometry(1, 1, 1);
+const thiefCubeMaterial = new THREE.MeshPhysicalMaterial({
+  color: 0x050507, roughness: 0.25, metalness: 0.16, clearcoat: 0.85
 });
-const thiefEyeWhiteMaterial = new THREE.MeshBasicMaterial({ color: 0xe7e4e6 });
-const thiefIrisMaterial = new THREE.MeshBasicMaterial({ color: 0xff1738 });
-const thiefPupilMaterial = new THREE.MeshBasicMaterial({ color: 0x050006 });
-filmThiefEye.add(new THREE.Mesh(new THREE.SphereGeometry(0.48, 28, 22), thiefBodyMaterial));
-const thiefHalo = new THREE.Mesh(
-  new THREE.TorusGeometry(0.61, 0.055, 10, 48),
-  new THREE.MeshBasicMaterial({ color: 0xff1738 })
-);
-thiefHalo.position.z = 0.12;
-filmThiefEye.add(thiefHalo);
-const thiefEyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.205, 20, 16), thiefEyeWhiteMaterial);
-thiefEyeWhite.position.set(0, 0.015, 0.326);
-filmThiefEye.add(thiefEyeWhite);
-const thiefIris = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), thiefIrisMaterial);
-thiefIris.position.set(0, 0.015, 0.445);
-filmThiefEye.add(thiefIris);
-const thiefPupil = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), thiefPupilMaterial);
-thiefPupil.position.set(0, 0.015, 0.514);
-filmThiefEye.add(thiefPupil);
-for (let index = 0; index < 3; index++) {
-  const tendril = new THREE.Mesh(
-    new THREE.ConeGeometry(0.085, 0.68, 8),
-    thiefBodyMaterial
-  );
-  tendril.rotation.x = Math.PI / 2;
-  tendril.rotation.z = (index - 1) * 0.48;
-  tendril.position.set((index - 1) * 0.2, (index - 1) * 0.13, -0.48);
-  filmThiefEye.add(tendril);
+const thiefEdgeGeometry = new THREE.EdgesGeometry(thiefCubeGeometry);
+const thiefEdgeMaterial = new THREE.LineBasicMaterial({ color: 0x303039 });
+const thiefBezelGeometry = new THREE.BoxGeometry(0.46, 0.42, 0.07);
+const thiefPupilGeometry = new THREE.BoxGeometry(0.34, 0.32, 0.13);
+const thiefGlintGeometry = new THREE.BoxGeometry(0.075, 0.075, 0.035);
+const thiefBezelMaterial = new THREE.MeshStandardMaterial({
+  color: 0x240707, roughness: 0.36, metalness: 0.12
+});
+const thiefPupilMaterial = new THREE.MeshBasicMaterial({ color: 0xff1717 });
+const thiefGlintMaterial = new THREE.MeshBasicMaterial({ color: 0xffd0d0 });
+const thiefGlow = new THREE.PointLight(0xff001e, 1.35, 5.2, 2);
+
+function createPursuerEye() {
+  const root = new THREE.Group();
+  root.add(new THREE.Mesh(thiefCubeGeometry, thiefCubeMaterial));
+  root.add(new THREE.LineSegments(thiefEdgeGeometry, thiefEdgeMaterial));
+  const bezel = new THREE.Mesh(thiefBezelGeometry, thiefBezelMaterial);
+  bezel.position.set(0, 0, 0.525);
+  root.add(bezel);
+  const pupil = new THREE.Mesh(thiefPupilGeometry, thiefPupilMaterial);
+  pupil.position.set(0, 0, 0.61);
+  root.add(pupil);
+  const glint = new THREE.Mesh(thiefGlintGeometry, thiefGlintMaterial);
+  glint.position.set(-0.085, 0.09, 0.69);
+  root.add(glint);
+  const glow = thiefGlow.clone();
+  glow.position.set(0, 0, 0.78);
+  root.add(glow);
+  root.scale.setScalar(1.12);
+  root.visible = false;
+  root.renderOrder = 20;
+  return root;
 }
-const thiefGlow = new THREE.PointLight(0xff001e, 2.4, 7.5, 2);
-thiefGlow.position.set(0, 0, 0.52);
-filmThiefEye.add(thiefGlow);
-filmThiefEye.visible = false;
-filmThiefEye.scale.setScalar(1.45);
-filmThiefEye.renderOrder = 20;
+
+const filmThiefEye = createPursuerEye();
 scene.add(filmThiefEye);
+const remoteFilmThiefEyes = new Map();
 let filmThiefState = null;
 let filmReturnNotice = null;
 let filmReturnNoticeTimer = null;
 let projectorRejectTimer = null;
 let projectorRejectTexture = null;
+let nightmareModeActive = false;
+let nightmareMazePhase = 0;
+let nightmareMazeNextAt = 0;
+const nightmareMazeMeshes = [];
+const nightmareMazeColliders = [];
+const nightmareMazeMapWalls = [];
+const nightmareMazeMaterial = new THREE.MeshStandardMaterial({
+  color: 0x250008, roughness: 0.92, metalness: 0.03,
+  emissive: 0x2d0008, emissiveIntensity: 0.42
+});
+let nightmareAudioContext = null;
+let nightmareMusicGain = null;
+let nightmareMusicNodes = [];
+
+function getFilmThiefMapMarkers() {
+  const markers = [];
+  if (filmThiefEye.visible && filmThiefState) {
+    markers.push({ x: filmThiefEye.position.x, z: filmThiefEye.position.z });
+  }
+  for (const remote of remoteFilmThiefEyes.values()) {
+    if (remote.eye.visible) markers.push({ x: remote.eye.position.x, z: remote.eye.position.z });
+  }
+  return markers;
+}
+
+function syncRemoteFilmThiefEyes(records) {
+  const activeIds = new Set();
+  for (const record of records || []) {
+    const state = record?.filmThief;
+    if (!record?.id || !state?.active ||
+        !Number.isFinite(Number(state.x)) || !Number.isFinite(Number(state.z))) continue;
+    const id = String(record.id);
+    activeIds.add(id);
+    let remote = remoteFilmThiefEyes.get(id);
+    if (!remote) {
+      const eye = createPursuerEye();
+      scene.add(eye);
+      remote = { eye, target: new THREE.Vector3(), mode: 'chasing', elapsed: 0 };
+      remoteFilmThiefEyes.set(id, remote);
+    }
+    remote.target.set(Number(state.x), Number(state.y) || 2, Number(state.z));
+    if (state.mode === 'vanishing' && remote.mode !== 'vanishing') {
+      remote.mode = 'vanishing';
+      remote.elapsed = 0;
+    } else if (state.mode !== 'vanishing') {
+      remote.mode = 'chasing';
+      remote.elapsed = 0;
+    }
+    remote.eye.visible = true;
+  }
+  for (const [id, remote] of remoteFilmThiefEyes) {
+    if (activeIds.has(id)) continue;
+    scene.remove(remote.eye);
+    remoteFilmThiefEyes.delete(id);
+  }
+}
+
+function updateRemoteFilmThiefEyes(dt) {
+  for (const [id, remote] of remoteFilmThiefEyes) {
+    const eye = remote.eye;
+    const owner = remotePlayers.get(id);
+    const target = owner?.root?.position || remote.target;
+    eye.position.lerp(remote.target, 1 - Math.exp(-dt * 12));
+    eye.lookAt(target.x, target.y + 1.1, target.z);
+    if (remote.mode === 'vanishing') {
+      remote.elapsed += dt;
+      const progress = THREE.MathUtils.clamp(remote.elapsed / 1.15, 0, 1);
+      eye.rotation.z += dt * (10 + progress * 18);
+      eye.rotation.x += dt * 5;
+      eye.scale.setScalar(1.12 * Math.pow(1 - progress, 1.5));
+      eye.position.y += dt * (1.2 + progress * 2.8);
+      if (progress >= 1) {
+        scene.remove(eye);
+        remoteFilmThiefEyes.delete(id);
+      }
+    } else {
+      eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length) * 0.08;
+      eye.scale.setScalar(1.12 * (0.96 + Math.sin(performance.now() * 0.006) * 0.035));
+    }
+  }
+}
+
+function removeNightmareMaze() {
+  const colliderSet = new Set(nightmareMazeColliders);
+  const mapWallSet = new Set(nightmareMazeMapWalls);
+  for (let index = colliders.length - 1; index >= 0; index--) {
+    if (colliderSet.has(colliders[index])) colliders.splice(index, 1);
+  }
+  for (let index = mapWalls.length - 1; index >= 0; index--) {
+    if (mapWallSet.has(mapWalls[index])) mapWalls.splice(index, 1);
+  }
+  nightmareMazeMeshes.forEach(mesh => {
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+  });
+  nightmareMazeMeshes.length = 0;
+  nightmareMazeColliders.length = 0;
+  nightmareMazeMapWalls.length = 0;
+}
+
+function regenerateNightmareMaze() {
+  removeNightmareMaze();
+  nightmareMazePhase = (nightmareMazePhase + 1) % 4;
+  const patterns = [
+    [[-0.22, -0.16, 'x'], [0.20, -0.02, 'z'], [-0.02, 0.23, 'x']],
+    [[0.18, -0.22, 'z'], [-0.20, 0.02, 'x'], [0.06, 0.22, 'z']],
+    [[-0.20, 0.18, 'x'], [0.22, 0.16, 'z'], [0.00, -0.23, 'x']],
+    [[0.20, 0.20, 'z'], [-0.22, -0.12, 'x'], [-0.05, 0.02, 'z']]
+  ];
+  mapHalls.forEach((room, roomIndex) => {
+    const pattern = patterns[(nightmareMazePhase + roomIndex) % patterns.length];
+    for (const [offsetX, offsetZ, axis] of pattern) {
+      const horizontal = axis === 'x';
+      const wallWidth = horizontal ? Math.max(1.35, Math.min(2.7, room.w * 0.38)) : 0.16;
+      const wallDepth = horizontal ? 0.16 : Math.max(1.35, Math.min(2.7, room.d * 0.38));
+      const x = room.x + offsetX * room.w;
+      const z = room.z + offsetZ * room.d;
+      // Never create a wall inside the local player or the pursuer.
+      const overlapsPoint = (px, pz, radius) =>
+        Math.abs(px - x) < wallWidth / 2 + radius &&
+        Math.abs(pz - z) < wallDepth / 2 + radius;
+      if (overlapsPoint(camera.position.x, camera.position.z, 0.9) ||
+          (filmThiefEye.visible && overlapsPoint(filmThiefEye.position.x, filmThiefEye.position.z, 0.75))) continue;
+
+      const geometry = new THREE.BoxGeometry(wallWidth, 2.85, wallDepth);
+      const mesh = new THREE.Mesh(geometry, nightmareMazeMaterial);
+      mesh.position.set(x, 1.425, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      nightmareMazeMeshes.push(mesh);
+      nightmareMazeColliders.push(addCollider(x, z, wallWidth, wallDepth, 2.85));
+      const mapWall = { x, z, w: wallWidth, d: wallDepth };
+      mapWalls.push(mapWall);
+      nightmareMazeMapWalls.push(mapWall);
+    }
+  });
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
+}
+
+function ensureNightmareAudioContext() {
+  const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextCtor) return null;
+  if (!nightmareAudioContext || nightmareAudioContext.state === 'closed') {
+    try { nightmareAudioContext = new AudioContextCtor(); }
+    catch (error) { console.info('Horror audio unavailable:', error); return null; }
+  }
+  return nightmareAudioContext;
+}
+
+function startNightmareMusic() {
+  const context = ensureNightmareAudioContext();
+  if (!context || nightmareMusicGain) return;
+  context.resume().catch(() => {});
+  const now = context.currentTime;
+  const master = context.createGain();
+  master.gain.setValueAtTime(0.0001, now);
+  master.gain.exponentialRampToValueAtTime(0.14, now + 1.8);
+  master.connect(context.destination);
+  nightmareMusicGain = master;
+  nightmareMusicNodes = [master];
+
+  const filter = context.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(320, now);
+  filter.Q.setValueAtTime(0.8, now);
+  filter.connect(master);
+  nightmareMusicNodes.push(filter);
+
+  [43.65, 46.25, 65.4, 87.3].forEach((frequency, index) => {
+    const oscillator = context.createOscillator();
+    const voiceGain = context.createGain();
+    oscillator.type = index === 2 ? 'triangle' : 'sine';
+    oscillator.frequency.setValueAtTime(frequency, now);
+    voiceGain.gain.setValueAtTime(index === 3 ? 0.025 : 0.085, now);
+    oscillator.connect(voiceGain);
+    voiceGain.connect(filter);
+    oscillator.start(now);
+    nightmareMusicNodes.push(oscillator, voiceGain);
+  });
+
+  const pulse = context.createOscillator();
+  const pulseGain = context.createGain();
+  pulse.type = 'sine';
+  pulse.frequency.setValueAtTime(0.16, now);
+  pulseGain.gain.setValueAtTime(80, now);
+  pulse.connect(pulseGain);
+  pulseGain.connect(filter.frequency);
+  pulse.start(now);
+  nightmareMusicNodes.push(pulse, pulseGain);
+}
+
+function stopNightmareMusic() {
+  const context = nightmareAudioContext;
+  const oldGain = nightmareMusicGain;
+  const oldNodes = nightmareMusicNodes.slice();
+  if (!context || !oldGain) return;
+  const now = context.currentTime;
+  oldGain.gain.cancelScheduledValues(now);
+  oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+  oldGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+  oldNodes.forEach(node => {
+    if (node !== oldGain && typeof node.stop === 'function') {
+      try { node.stop(now + 1.15); } catch (_) {}
+    }
+  });
+  nightmareMusicGain = null;
+  nightmareMusicNodes = [];
+}
+
+function setRemoteNightmareFaces() {
+  for (const avatar of remotePlayers.values()) {
+    const showNightmare = nightmareModeActive || !!avatar.targetNightmare;
+    if (avatar.normalFace) avatar.normalFace.visible = !showNightmare;
+    if (avatar.nightmareFace) avatar.nightmareFace.visible = showNightmare;
+  }
+}
+
+function startNightmareMode() {
+  if (nightmareModeActive) return;
+  nightmareModeActive = true;
+  renderer.domElement.style.filter = 'sepia(.78) saturate(2.4) hue-rotate(305deg) brightness(.72) contrast(1.18)';
+  startNightmareMusic();
+  regenerateNightmareMaze();
+  nightmareMazeNextAt = performance.now() + 4200;
+  setRemoteNightmareFaces();
+}
+
+function stopNightmareMode() {
+  if (!nightmareModeActive) return;
+  nightmareModeActive = false;
+  renderer.domElement.style.filter = '';
+  stopNightmareMusic();
+  removeNightmareMaze();
+  setRemoteNightmareFaces();
+}
+
+function updateNightmareMode() {
+  if (!nightmareModeActive) return;
+  const now = performance.now();
+  if (now >= nightmareMazeNextAt) {
+    regenerateNightmareMaze();
+    nightmareMazeNextAt = now + 4200;
+  }
+  const pulse = 0.70 + (Math.sin(now * 0.0026) + 1) * 0.035;
+  renderer.domElement.style.filter = `sepia(.78) saturate(2.4) hue-rotate(305deg) brightness(${pulse.toFixed(3)}) contrast(1.18)`;
+  setRemoteNightmareFaces();
+}
 
 function startFilmThief(reason) {
   if (!heldFilm) return;
