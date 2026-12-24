@@ -8,7 +8,6 @@ export function createBuilders(scene, camera) {
     color: 0x030305, roughness: 0.24, metalness: 0.12, clearcoat: 0.9
   });
   const red = new THREE.MeshBasicMaterial({ color: 0xff1717 });
-  const pupil = new THREE.MeshBasicMaterial({ color: 0x180000 });
   const eyes = [];
 
   for (let index = 0; index < 3; index++) {
@@ -16,19 +15,15 @@ export function createBuilders(scene, camera) {
     const eyeball = new THREE.Mesh(eyeGeometry, black);
     root.add(eyeball);
 
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 14), red);
-    iris.position.set(0, 0, 0.275);
-    root.add(iris);
-
-    const center = new THREE.Mesh(new THREE.SphereGeometry(0.067, 16, 12), pupil);
-    center.position.set(0, 0, 0.397);
-    root.add(center);
+    const redPupil = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 14), red);
+    redPupil.position.set(0, 0, 0.30);
+    root.add(redPupil);
 
     const glint = new THREE.Mesh(
       new THREE.SphereGeometry(0.025, 10, 8),
-      new THREE.MeshBasicMaterial({ color: 0xffa0a0 })
+      new THREE.MeshBasicMaterial({ color: 0xffc0c0 })
     );
-    glint.position.set(-0.045, 0.055, 0.415);
+    glint.position.set(-0.04, 0.05, 0.414);
     root.add(glint);
 
     root.visible = false;
