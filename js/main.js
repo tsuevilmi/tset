@@ -275,7 +275,8 @@ function getRoomSize(numPaintings) {
 }
 
 const hallData = [];
-const artists = Object.keys(GALLERY);
+const compareArtistNames = (a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base', numeric: true });
+const artists = Object.keys(GALLERY).sort(compareArtistNames);
 const roomSizes = artists.map(artist => getRoomSize(GALLERY[artist].length));
 const maxRoomSize = roomSizes.length ? Math.max(HALL_SIZE, ...roomSizes) : HALL_SIZE;
 
@@ -288,6 +289,19 @@ if (GRID_COLS % 2 === 0) GRID_COLS++;
 let GRID_ROWS = Math.max(3, Math.ceil((artists.length + 1) / GRID_COLS));
 if (GRID_ROWS % 2 === 0) GRID_ROWS++;
 while (GRID_COLS * GRID_ROWS - 1 < artists.length) GRID_ROWS += 2;
+
+function getArtistGridCell(index) {
+  if (!Number.isInteger(index) || index < 0) return null;
+  let current = 0;
+  for (let row = 0; row < GRID_ROWS; row++) {
+    for (let col = 0; col < GRID_COLS; col++) {
+      if (row === Math.floor(GRID_ROWS / 2) && col === Math.floor(GRID_COLS / 2)) continue;
+      if (current === index) return { row, col };
+      current++;
+    }
+  }
+  return null;
+}
 
 let hallIndex = 0;
 hallGrid:
@@ -1489,13 +1503,14 @@ async function checkCatalogUpdates() {
       let hall = hallByArtist.get(artist);
       if (!known) {
         GALLERY[artist] = [];
-        hall = createRuntimeArtistHall(artist, files.length);
-        known = new Set();
-        knownGalleryFiles.set(artist, known);
+        hall = insertRuntimeArtistHall(artist, files.length);
         if (!hall) {
+          delete GALLERY[artist];
           showCatalogReloadNotice('Нет свободного места для нового зала — нажмите, чтобы обновить галерею');
           continue;
         }
+        known = new Set();
+        knownGalleryFiles.set(artist, known);
       }
 
       for (const file of files) {
@@ -1518,13 +1533,18 @@ async function checkCatalogUpdates() {
         known.add(file);
         hall.paintings.push(file);
         const taskKey = getPaintingStableKey(artist, file);
-        const taskToken = {};
+        const taskToken = { target: new THREE.Vector3(slot.x, 2.2, slot.z) };
         pendingPaintingTasks.set(taskKey, taskToken);
-        builders.enqueue(new THREE.Vector3(slot.x, 2.2, slot.z), () => {
+        builders.enqueue(taskToken.target, () => {
           if (pendingPaintingTasks.get(taskKey) !== taskToken) return;
           pendingPaintingTasks.delete(taskKey);
           if (!knownGalleryFiles.get(artist)?.has(file)) return;
-          loadPaintingIntoSlot(artist, file, slot);
+          const currentHall = hallByArtist.get(artist);
+          const currentIndex = currentHall ? currentHall.paintings.indexOf(file) : -1;
+          const currentSlot = currentIndex >= 0
+            ? createPaintingSlots(currentHall.x, currentHall.z, currentHall.roomSize, currentHall.paintingLayoutCount)[currentIndex]
+            : null;
+          if (currentSlot) loadPaintingIntoSlot(artist, file, currentSlot);
         });
       }
     }
@@ -1575,6 +1595,117 @@ cinemaScreenLight.position.set(CINEMA_X_MAX - 1.0, 2.6, 0); scene.add(cinemaScre
    ========================================================= */
 const artistHalls = [];
 const benchPositions = [];
+
+function collectHallWorldRefs(sceneChildStart, colliderStart, mapWallStart, mapHallStart, benchStart, mapBenchStart) {
+  const roomGroup = new THREE.Group();
+  const objects = scene.children.slice(sceneChildStart);
+  for (const object of objects) {
+    scene.remove(object);
+    roomGroup.add(object);
+  }
+  scene.add(roomGroup);
+  return {
+    roomGroup,
+    colliders: colliders.slice(colliderStart),
+    mapWalls: mapWalls.slice(mapWallStart),
+    mapHalls: mapHalls.slice(mapHallStart),
+    benchPosition: benchPositions[benchStart] || null,
+    mapBench: mapBenches[mapBenchStart] || null
+  };
+}
+
+function moveArtistHallToCell(hall, cell) {
+  if (!hall || !cell || !hall.roomGroup) return;
+  const hx = (cell.col - Math.floor(GRID_COLS / 2)) * CELL_SIZE;
+  const hz = (cell.row - Math.floor(GRID_ROWS / 2)) * CELL_SIZE;
+  const dx = hx - hall.x;
+  const dz = hz - hall.z;
+
+  hall.row = cell.row;
+  hall.col = cell.col;
+  const data = hallData.find(item => item.artist === hall.artist);
+  if (data) {
+    data.hx = hx;
+    data.hz = hz;
+    data.row = cell.row;
+    data.col = cell.col;
+  }
+
+  hall.x = hx;
+  hall.z = hz;
+  hall.buildBaseX = (Number(hall.buildBaseX) || 0) + dx;
+  hall.buildBaseZ = (Number(hall.buildBaseZ) || 0) + dz;
+  const progress = Number.isFinite(hall.buildProgress) ? hall.buildProgress : 1;
+  hall.roomGroup.position.set(
+    hall.buildBaseX - 7 * (1 - progress),
+    0,
+    hall.buildBaseZ
+  );
+
+  for (const collider of hall.colliders || []) {
+    collider.minX += dx; collider.maxX += dx;
+    collider.minZ += dz; collider.maxZ += dz;
+  }
+  for (const wall of hall.mapWalls || []) {
+    wall.x += dx; wall.z += dz;
+  }
+  for (const mapHall of hall.mapHalls || []) {
+    mapHall.x += dx; mapHall.z += dz;
+  }
+  if (hall.benchPosition) {
+    hall.benchPosition.x += dx; hall.benchPosition.z += dz;
+    hall.benchPosition.sitX += dx; hall.benchPosition.sitZ += dz;
+  }
+  if (hall.mapBench) {
+    hall.mapBench.x += dx; hall.mapBench.z += dz;
+  }
+
+  const prefix = `${hall.artist}::`;
+  for (const [key, record] of paintingRecords) {
+    if (!key.startsWith(prefix)) continue;
+    for (const mesh of record.meshes) unregisterInteractable(mesh);
+    record.group.position.x += dx;
+    record.group.position.z += dz;
+    for (const mesh of record.meshes) {
+      registerInteractable(mesh, record.group.position.x, record.group.position.z);
+    }
+    if (record.collider) {
+      removePaintingColliderFromGrid(record.collider);
+      record.collider.minX += dx; record.collider.maxX += dx;
+      record.collider.minZ += dz; record.collider.maxZ += dz;
+      indexPaintingColliderInGrid(record.collider);
+    }
+  }
+
+  for (const [key, task] of pendingPaintingTasks) {
+    if (!key.startsWith(prefix) || !task.target) continue;
+    const file = key.slice(prefix.length);
+    const slotIndex = hall.paintings.indexOf(file);
+    if (slotIndex < 0) continue;
+    const slot = createPaintingSlots(hall.x, hall.z, hall.roomSize, hall.paintingLayoutCount)[slotIndex];
+    if (slot) task.target.set(slot.x, 2.2, slot.z);
+  }
+
+  if (hall.builderTarget) hall.builderTarget.set(hx, 2.0, hz);
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
+}
+
+function insertRuntimeArtistHall(artist, totalPaintings) {
+  if (getRoomSize(totalPaintings) > maxRoomSize) return null;
+  const foundIndex = artists.findIndex(current => compareArtistNames(artist, current) < 0);
+  const insertIndex = foundIndex < 0 ? artists.length : foundIndex;
+  if (!getArtistGridCell(artists.length)) return null;
+
+  // Сдвигаем залы справа налево, чтобы освободить именно алфавитную ячейку.
+  for (let index = artists.length - 1; index >= insertIndex; index--) {
+    const nextCell = getArtistGridCell(index + 1);
+    const existingHall = hallByArtist.get(artists[index]);
+    if (!nextCell || !existingHall) return null;
+    moveArtistHallToCell(existingHall, nextCell);
+  }
+
+  return createRuntimeArtistHall(artist, totalPaintings, getArtistGridCell(insertIndex), insertIndex);
+}
 
 function addHallWayfinding(hx, hz, roomHalf, accentColor) {
   const accentMat = new THREE.MeshStandardMaterial({
@@ -1632,26 +1763,20 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
 }
 
 
-function createRuntimeArtistHall(artist, totalPaintings) {
+function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
   const sceneChildStart = scene.children.length;
+  const colliderStart = colliders.length;
+  const mapWallStart = mapWalls.length;
+  const mapHallStart = mapHalls.length;
+  const benchStart = benchPositions.length;
+  const mapBenchStart = mapBenches.length;
   const roomSize = getRoomSize(totalPaintings);
-  if (roomSize > maxRoomSize) return null;
-
-  let cell = null;
-  for (let row = 0; row < GRID_ROWS && !cell; row++) {
-    for (let col = 0; col < GRID_COLS; col++) {
-      if (row === Math.floor(GRID_ROWS / 2) && col === Math.floor(GRID_COLS / 2)) continue;
-      if (hallData.some(item => item.row === row && item.col === col)) continue;
-      cell = { row, col };
-      break;
-    }
-  }
-  if (!cell) return null;
+  if (roomSize > maxRoomSize || !cell) return null;
 
   const hx = (cell.col - Math.floor(GRID_COLS / 2)) * CELL_SIZE;
   const hz = (cell.row - Math.floor(GRID_ROWS / 2)) * CELL_SIZE;
   const roomHalf = roomSize / 2;
-  const colorIndex = artistHalls.length % HALL_PALETTE.length;
+  const colorIndex = insertIndex % HALL_PALETTE.length;
   const accentColor = HALL_PALETTE[colorIndex];
   const accentCss = HALL_PALETTE_CSS[colorIndex];
   const data = {
@@ -1724,36 +1849,44 @@ function createRuntimeArtistHall(artist, totalPaintings) {
   scene.add(light);
 
   mapHalls.push({ x: hx, z: hz, w: roomSize, d: roomSize, artist, color: accentCss });
-  hallData.push(data);
-  artists.push(artist);
-  roomSizes.push(roomSize);
-  const roomGroup = new THREE.Group();
-  const roomObjects = scene.children.slice(sceneChildStart);
-  for (const object of roomObjects) {
-    scene.remove(object);
-    roomGroup.add(object);
-  }
-  roomGroup.position.x = -7;
-  roomGroup.visible = false;
-  scene.add(roomGroup);
+  const refs = collectHallWorldRefs(sceneChildStart, colliderStart, mapWallStart, mapHallStart, benchStart, mapBenchStart);
+  refs.roomGroup.position.set(-7, 0, 0);
+  refs.roomGroup.visible = false;
 
   const hall = {
-    artist, x: hx, z: hz, roomSize, roomHalf, roomGroup,
-    paintings: GALLERY[artist],
-    paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8
+    artist, x: hx, z: hz, row: cell.row, col: cell.col,
+    roomSize, roomHalf, paintings: GALLERY[artist],
+    paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8,
+    ...refs,
+    buildBaseX: 0, buildBaseZ: 0, buildProgress: 0,
+    builderTarget: new THREE.Vector3(hx, 2.0, hz)
   };
-  builders.enqueue(new THREE.Vector3(hx, 2.0, hz), () => {
-    roomGroup.visible = true;
-  }, progress => {
-    roomGroup.position.x = -7 * (1 - progress);
-  });
-  artistHalls.push(hall);
+
+  hallData.push(data);
+  artists.splice(insertIndex, 0, artist);
+  roomSizes.splice(insertIndex, 0, roomSize);
+  artistHalls.splice(insertIndex, 0, hall);
   hallByArtist.set(artist, hall);
+
+  builders.enqueue(hall.builderTarget, () => {
+    hall.buildProgress = 1;
+    refs.roomGroup.position.set(hall.buildBaseX, 0, hall.buildBaseZ);
+    refs.roomGroup.visible = true;
+  }, progress => {
+    hall.buildProgress = progress;
+    refs.roomGroup.position.set(hall.buildBaseX - 7 * (1 - progress), 0, hall.buildBaseZ);
+  });
+
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
   return hall;
 }
-
 hallData.forEach((data) => {
+  const sceneChildStart = scene.children.length;
+  const colliderStart = colliders.length;
+  const mapWallStart = mapWalls.length;
+  const mapHallStart = mapHalls.length;
+  const benchStart = benchPositions.length;
+  const mapBenchStart = mapBenches.length;
   const { artist, hx, hz, roomSize, roomHalf, accentColor, accentCss } = data;
 
   const seg = (roomSize - DOOR_W) / 2;
@@ -1837,11 +1970,13 @@ hallData.forEach((data) => {
   scene.add(hallLight);
 
   mapHalls.push({x: hx, z: hz, w: roomSize, d: roomSize, artist, color: accentCss});
+  const refs = collectHallWorldRefs(sceneChildStart, colliderStart, mapWallStart, mapHallStart, benchStart, mapBenchStart);
   artistHalls.push({
-    artist, x: hx, z: hz,
-    roomSize, roomHalf,
-    paintings: GALLERY[artist],
-    paintingLayoutCount: Math.max(1, Math.ceil(GALLERY[artist].length / 8)) * 8
+    artist, x: hx, z: hz, row: data.row, col: data.col,
+    roomSize, roomHalf, paintings: GALLERY[artist],
+    paintingLayoutCount: Math.max(1, Math.ceil(GALLERY[artist].length / 8)) * 8,
+    ...refs,
+    buildBaseX: 0, buildBaseZ: 0, buildProgress: 1
   });
 });
 artistHalls.forEach(hall => hallByArtist.set(hall.artist, hall));
@@ -1893,12 +2028,7 @@ function getNearbyInteractables(x, z) {
   return candidates;
 }
 
-function addPaintingCollider(x, z, width, depth, height, yBase) {
-  const collider = {
-    minX: x - width / 2, maxX: x + width / 2,
-    minZ: z - depth / 2, maxZ: z + depth / 2,
-    minY: yBase, maxY: yBase + height
-  };
+function indexPaintingColliderInGrid(collider) {
   const minCellX = Math.floor(collider.minX / COLLISION_GRID_CELL_SIZE);
   const maxCellX = Math.floor(collider.maxX / COLLISION_GRID_CELL_SIZE);
   const minCellZ = Math.floor(collider.minZ / COLLISION_GRID_CELL_SIZE);
@@ -1911,6 +2041,23 @@ function addPaintingCollider(x, z, width, depth, height, yBase) {
       bucket.push(collider);
     }
   }
+}
+
+function removePaintingColliderFromGrid(collider) {
+  for (const [key, bucket] of paintingCollisionGrid) {
+    const index = bucket.indexOf(collider);
+    if (index >= 0) bucket.splice(index, 1);
+    if (!bucket.length) paintingCollisionGrid.delete(key);
+  }
+}
+
+function addPaintingCollider(x, z, width, depth, height, yBase) {
+  const collider = {
+    minX: x - width / 2, maxX: x + width / 2,
+    minZ: z - depth / 2, maxZ: z + depth / 2,
+    minY: yBase, maxY: yBase + height
+  };
+  indexPaintingColliderInGrid(collider);
   // Картины загружаются асинхронно: сбрасываем ранее рассчитанные клетки,
   // чтобы навигация коляски учитывала новые коллидеры после загрузки текстур.
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
@@ -2002,6 +2149,15 @@ function loadPaintingIntoSlot(artist, file, slot) {
         texture.dispose();
         return;
       }
+      const liveHall = hallByArtist.get(artist);
+      const liveIndex = liveHall ? liveHall.paintings.indexOf(file) : -1;
+      const liveSlot = liveIndex >= 0
+        ? createPaintingSlots(liveHall.x, liveHall.z, liveHall.roomSize, liveHall.paintingLayoutCount)[liveIndex]
+        : slot;
+      if (!liveSlot) {
+        texture.dispose();
+        return;
+      }
       const opaqueTex = makeOpaqueTexture(texture.image);
       const ratio = opaqueTex.image.width / opaqueTex.image.height;
       const MAX_W = 1.5, MAX_H = 1.2;
@@ -2012,7 +2168,7 @@ function loadPaintingIntoSlot(artist, file, slot) {
       const FRAME_PAD = 0.1;
       const FRAME_DEPTH = 0.05;
       const group = new THREE.Group();
-      group.position.set(slot.x, 2.2, slot.z);
+      group.position.set(liveSlot.x, 2.2, liveSlot.z);
       group.rotation.y = slot.rotY;
 
       const outerFrame = new THREE.Mesh(
@@ -2045,9 +2201,9 @@ function loadPaintingIntoSlot(artist, file, slot) {
       group.add(label);
 
       scene.add(group);
-      registerInteractable(pMesh, slot.x, slot.z);
-      registerInteractable(fMesh, slot.x, slot.z);
-      const collider = addPaintingCollider(slot.x, slot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
+      registerInteractable(pMesh, liveSlot.x, liveSlot.z);
+      registerInteractable(fMesh, liveSlot.x, liveSlot.z);
+      const collider = addPaintingCollider(liveSlot.x, liveSlot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
       paintingRecords.set(getPaintingStableKey(artist, file), { group, meshes: [pMesh, fMesh], collider, opaqueTex });
     },
     undefined,
@@ -2061,11 +2217,7 @@ function removePaintingFromWorld(artist, file) {
   if (!record) return;
   paintingRecords.delete(key);
   for (const mesh of record.meshes) unregisterInteractable(mesh);
-  for (const [cellKey, bucket] of paintingCollisionGrid) {
-    const index = bucket.indexOf(record.collider);
-    if (index >= 0) bucket.splice(index, 1);
-    if (!bucket.length) paintingCollisionGrid.delete(cellKey);
-  }
+  removePaintingColliderFromGrid(record.collider);
   if (currentHover && record.meshes.includes(currentHover)) currentHover = null;
   scene.remove(record.group);
   record.group.traverse(object => {
