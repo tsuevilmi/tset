@@ -1387,6 +1387,7 @@ let latestMovieKeys = new Set(knownMovieKeys);
 const pendingMovieTasks = new Map();
 const pendingPaintingTasks = new Map();
 const hallByArtist = new Map();
+const pendingHallRemoval = new Set();
 let catalogCheckRunning = false;
 let catalogNotice = null;
 const pendingMovieCounts = [0, 0, 0];
@@ -1459,14 +1460,25 @@ async function checkCatalogUpdates() {
 
     // Сначала убираем удалённые картины. Глаза прилетают к стене и только
     // после этого снимают картину; незавершённые задания отменяются.
-    for (const [artist, known] of knownGalleryFiles) {
-      const latestFiles = new Set(Array.isArray(gallery?.[artist]) ? gallery[artist] : []);
+    for (const [artist, known] of Array.from(knownGalleryFiles)) {
+      const hasArtistFolder = Array.isArray(gallery?.[artist]) && gallery[artist].length > 0;
+      if (!hasArtistFolder) {
+        knownGalleryFiles.delete(artist);
+        delete GALLERY[artist];
+        scheduleArtistHallRemoval(artist);
+        continue;
+      }
+      const latestFiles = new Set(gallery[artist]);
       const hall = hallByArtist.get(artist);
       for (const file of Array.from(known)) {
         if (latestFiles.has(file)) continue;
         known.delete(file);
         const pendingKey = getPaintingStableKey(artist, file);
-        pendingPaintingTasks.delete(pendingKey);
+        const pendingTask = pendingPaintingTasks.get(pendingKey);
+        if (pendingTask) {
+          pendingPaintingTasks.delete(pendingKey);
+          if (pendingTask.builderTask) builders.cancel(pendingTask.builderTask);
+        }
         if (hall) {
           const slotIndex = hall.paintings.indexOf(file);
           if (slotIndex >= 0) hall.paintings[slotIndex] = null;
@@ -1499,6 +1511,7 @@ async function checkCatalogUpdates() {
     }
 
     for (const [artist, filesValue] of Object.entries(gallery || {})) {
+      if (pendingHallRemoval.has(artist)) continue;
       const files = Array.isArray(filesValue) ? filesValue : [];
       let known = knownGalleryFiles.get(artist);
       let hall = hallByArtist.get(artist);
@@ -1536,7 +1549,7 @@ async function checkCatalogUpdates() {
         const taskKey = getPaintingStableKey(artist, file);
         const taskToken = { target: new THREE.Vector3(slot.x, 2.2, slot.z) };
         pendingPaintingTasks.set(taskKey, taskToken);
-        builders.enqueue(taskToken.target, () => {
+        taskToken.builderTask = builders.enqueue(taskToken.target, () => {
           if (pendingPaintingTasks.get(taskKey) !== taskToken) return;
           pendingPaintingTasks.delete(taskKey);
           if (!knownGalleryFiles.get(artist)?.has(file)) return;
@@ -1727,6 +1740,132 @@ function moveArtistHallToCell(hall, cell) {
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
+function removeArtistHallFromWorld(artist) {
+  const hall = hallByArtist.get(artist);
+  const prefix = `${artist}::`;
+
+  for (const [key, task] of Array.from(pendingPaintingTasks)) {
+    if (!key.startsWith(prefix)) continue;
+    pendingPaintingTasks.delete(key);
+    if (task.builderTask) builders.cancel(task.builderTask);
+  }
+  for (const key of Array.from(paintingRecords.keys())) {
+    if (key.startsWith(prefix)) removePaintingFromWorld(artist, key.slice(prefix.length));
+  }
+
+  knownGalleryFiles.delete(artist);
+  delete GALLERY[artist];
+  if (!hall) {
+    hallByArtist.delete(artist);
+    pendingHallRemoval.delete(artist);
+    return;
+  }
+
+  const removedIndex = artists.indexOf(artist);
+  if (removedIndex >= 0) {
+    for (let index = removedIndex + 1; index < artists.length; index++) {
+      const nextHall = hallByArtist.get(artists[index]);
+      if (nextHall) moveArtistHallToCell(nextHall, getArtistGridCell(index - 1));
+    }
+    artists.splice(removedIndex, 1);
+    roomSizes.splice(removedIndex, 1);
+  }
+
+  const insideHall = point => point &&
+    Math.abs(point.x - hall.x) <= hall.roomHalf + 1.5 &&
+    Math.abs(point.z - hall.z) <= hall.roomHalf + 1.5;
+  if (insideHall(camera.position)) {
+    camera.position.set(0, 1.7, 0);
+    targetY = 1.7;
+    isSitting = false;
+    isRidingWheelchair = false;
+    sittingBench = null;
+    sittingAnchor = null;
+  }
+  if (insideHall(chair.position)) {
+    chair.position.copy(wheelchairHomePosition);
+    wheelchairState.mode = 'parked';
+    wheelchairState.target = null;
+    wheelchairState.finalTarget = null;
+    wheelchairState.path = [];
+  }
+
+  const colliderSet = new Set(hall.colliders || []);
+  for (let i = colliders.length - 1; i >= 0; i--) {
+    if (colliderSet.has(colliders[i])) colliders.splice(i, 1);
+  }
+  const mapWallSet = new Set(hall.mapWalls || []);
+  for (let i = mapWalls.length - 1; i >= 0; i--) {
+    if (mapWallSet.has(mapWalls[i])) mapWalls.splice(i, 1);
+  }
+  const mapHallSet = new Set(hall.mapHalls || []);
+  for (let i = mapHalls.length - 1; i >= 0; i--) {
+    if (mapHallSet.has(mapHalls[i])) mapHalls.splice(i, 1);
+  }
+  if (hall.benchPosition) {
+    const index = benchPositions.indexOf(hall.benchPosition);
+    if (index >= 0) benchPositions.splice(index, 1);
+  }
+  if (hall.mapBench) {
+    const index = mapBenches.indexOf(hall.mapBench);
+    if (index >= 0) mapBenches.splice(index, 1);
+  }
+
+  const zoneIndex = wheelchairGalleryZones.findIndex(zone => zone.artist === artist);
+  if (zoneIndex >= 0) wheelchairGalleryZones.splice(zoneIndex, 1);
+  const dataIndex = hallData.findIndex(data => data.artist === artist);
+  if (dataIndex >= 0) hallData.splice(dataIndex, 1);
+  const hallIndex = artistHalls.indexOf(hall);
+  if (hallIndex >= 0) artistHalls.splice(hallIndex, 1);
+  hallByArtist.delete(artist);
+
+  scene.remove(hall.roomGroup);
+  const sharedMaterials = new Set([wallMat, trimMat, benchMat, benchLegMat]);
+  hall.roomGroup.traverse(object => {
+    if (object.geometry) object.geometry.dispose();
+    if (!object.material) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (sharedMaterials.has(material)) continue;
+      if (material.map) material.map.dispose();
+      material.dispose();
+    }
+  });
+
+  pendingHallRemoval.delete(artist);
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
+}
+
+function scheduleArtistHallRemoval(artist) {
+  if (pendingHallRemoval.has(artist)) return;
+  pendingHallRemoval.add(artist);
+  const hall = hallByArtist.get(artist);
+  if (!hall) {
+    removeArtistHallFromWorld(artist);
+    return;
+  }
+
+  let startScales = null;
+  let removed = false;
+  builders.enqueue(
+    hall.builderTarget ? hall.builderTarget.clone() : new THREE.Vector3(hall.x, 2.0, hall.z),
+    () => { hall.roomGroup.visible = true; },
+    progress => {
+      hall.roomGroup.visible = true;
+      if (!startScales) startScales = hall.wallSections.map(section => section.scale.y);
+      const count = hall.wallSections.length;
+      hall.wallSections.forEach((section, index) => {
+        const dismantled = THREE.MathUtils.clamp(progress * count - index, 0, 1);
+        section.scale.y = startScales[index] * (1 - dismantled);
+      });
+      if (progress >= 1 && !removed) {
+        removed = true;
+        removeArtistHallFromWorld(artist);
+      }
+    }
+  );
+}
+
 function insertRuntimeArtistHall(artist, totalPaintings) {
   if (getRoomSize(totalPaintings) > maxRoomSize) return null;
   const foundIndex = artists.findIndex(current => compareArtistNames(artist, current) < 0);
@@ -1744,7 +1883,7 @@ function insertRuntimeArtistHall(artist, totalPaintings) {
   return createRuntimeArtistHall(artist, totalPaintings, getArtistGridCell(insertIndex), insertIndex);
 }
 
-function addHallWayfinding(hx, hz, roomHalf, accentColor) {
+function addHallWayfinding(hx, hz, roomHalf, accentColor, onlySide = null) {
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor, roughness: 0.58, metalness: 0.06
   });
@@ -1757,10 +1896,9 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
     { axis: 'x', sign: -1 }, { axis: 'x', sign: 1 }
   ];
 
-  sides.forEach(({ axis, sign }) => {
+  sides.forEach(({ axis, sign }, sideIndex) => {
+    if (onlySide !== null && sideIndex !== onlySide) return;
     const alongX = axis === 'z';
-    // Портал возвращён точно в плоскость дверного проёма,
-    // а не внутрь комнаты над лавочкой. Толщина стоек лежит в толщине стены.
     const wallX = axis === 'x' ? hx + sign * roomHalf : hx;
     const wallZ = axis === 'z' ? hz + sign * roomHalf : hz;
 
@@ -1769,7 +1907,6 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
         new THREE.BoxGeometry(alongX ? postW : postD, postH, alongX ? postD : postW),
         accentMat
       );
-      // Стойки стоят по бокам проёма, не перекрывая проход и не смещаясь к лавочке.
       post.position.set(
         wallX + (alongX ? sideSign * (DOOR_HALF - postW / 2 - 0.025) : 0),
         postH / 2,
@@ -1785,7 +1922,6 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
     lintel.position.set(wallX, topY, wallZ);
     scene.add(lintel);
 
-    // Цветная полоса только на пороге — у входа, а не под лавочкой.
     const threshold = new THREE.Mesh(
       new THREE.BoxGeometry(alongX ? DOOR_W - 0.22 : 0.62, 0.025, alongX ? 0.62 : DOOR_W - 0.22),
       accentMat
@@ -1796,6 +1932,45 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor) {
       hz + (axis === 'z' ? sign * (roomHalf - 0.36) : 0)
     );
     scene.add(threshold);
+  });
+}
+
+function captureSceneChildrenAsGroup(startIndex) {
+  const objects = scene.children.slice(startIndex);
+  const group = new THREE.Group();
+  scene.add(group);
+  for (const object of objects) group.attach(object);
+  return group;
+}
+
+// Four separate construction units: each includes a wall's two segments and its doorway.
+function createHallWallSections(hx, hz, roomHalf, accentColor) {
+  const seg = (roomHalf * 2 - DOOR_W) / 2;
+  const offset = roomHalf - seg / 2;
+  const sides = [
+    () => {
+      makeWall(hx - offset, hz - roomHalf, seg, WALL_T);
+      makeWall(hx + offset, hz - roomHalf, seg, WALL_T);
+    },
+    () => {
+      makeWall(hx - offset, hz + roomHalf, seg, WALL_T);
+      makeWall(hx + offset, hz + roomHalf, seg, WALL_T);
+    },
+    () => {
+      makeWall(hx - roomHalf, hz - offset, WALL_T, seg);
+      makeWall(hx - roomHalf, hz + offset, WALL_T, seg);
+    },
+    () => {
+      makeWall(hx + roomHalf, hz - offset, WALL_T, seg);
+      makeWall(hx + roomHalf, hz + offset, WALL_T, seg);
+    }
+  ];
+
+  return sides.map((createSide, sideIndex) => {
+    const startIndex = scene.children.length;
+    createSide();
+    addHallWayfinding(hx, hz, roomHalf, accentColor, sideIndex);
+    return captureSceneChildrenAsGroup(startIndex);
   });
 }
 
@@ -1821,17 +1996,8 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
     roomSize, roomHalf, numPaintings: totalPaintings, accentColor, accentCss
   };
 
-  const seg = (roomSize - DOOR_W) / 2;
-  const wallOffset = roomHalf - seg / 2;
-  makeWall(hx - wallOffset, hz - roomHalf, seg, WALL_T);
-  makeWall(hx + wallOffset, hz - roomHalf, seg, WALL_T);
-  makeWall(hx - wallOffset, hz + roomHalf, seg, WALL_T);
-  makeWall(hx + wallOffset, hz + roomHalf, seg, WALL_T);
-  makeWall(hx - roomHalf, hz - wallOffset, WALL_T, seg);
-  makeWall(hx - roomHalf, hz + wallOffset, WALL_T, seg);
-  makeWall(hx + roomHalf, hz - wallOffset, WALL_T, seg);
-  makeWall(hx + roomHalf, hz + wallOffset, WALL_T, seg);
-  addHallWayfinding(hx, hz, roomHalf, accentColor);
+  const wallSections = createHallWallSections(hx, hz, roomHalf, accentColor);
+  wallSections.forEach(section => { section.scale.y = 0; });
 
   const signCanvas = document.createElement('canvas');
   signCanvas.width = 1024; signCanvas.height = 300;
@@ -1895,6 +2061,7 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
     roomSize, roomHalf, paintings: GALLERY[artist],
     paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8,
     ...refs,
+    wallSections,
     buildBaseX: 0, buildBaseZ: 0, buildProgress: 0,
     builderTarget: new THREE.Vector3(hx, 2.0, hz)
   };
@@ -1911,13 +2078,16 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
   artistHalls.splice(insertIndex, 0, hall);
   hallByArtist.set(artist, hall);
 
-  builders.enqueue(hall.builderTarget, () => {
-    hall.buildProgress = 1;
-    refs.roomGroup.position.set(hall.buildBaseX, 0, hall.buildBaseZ);
+  hall.buildTask = builders.enqueue(hall.builderTarget, () => {
     refs.roomGroup.visible = true;
+    refs.roomGroup.position.set(hall.buildBaseX - 7, 0, hall.buildBaseZ);
   }, progress => {
     hall.buildProgress = progress;
+    refs.roomGroup.visible = true;
     refs.roomGroup.position.set(hall.buildBaseX - 7 * (1 - progress), 0, hall.buildBaseZ);
+    wallSections.forEach((section, index) => {
+      section.scale.y = THREE.MathUtils.clamp(progress * wallSections.length - index, 0, 1);
+    });
   });
 
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
@@ -1932,21 +2102,7 @@ hallData.forEach((data) => {
   const mapBenchStart = mapBenches.length;
   const { artist, hx, hz, roomSize, roomHalf, accentColor, accentCss } = data;
 
-  const seg = (roomSize - DOOR_W) / 2;
-  const wallOffset = roomHalf - seg / 2;
-
-  // Каждый отрезок стены доходит от угла ровно до дверного проёма.
-  makeWall(hx - wallOffset, hz - roomHalf, seg, WALL_T);
-  makeWall(hx + wallOffset, hz - roomHalf, seg, WALL_T);
-  makeWall(hx - wallOffset, hz + roomHalf, seg, WALL_T);
-  makeWall(hx + wallOffset, hz + roomHalf, seg, WALL_T);
-  makeWall(hx - roomHalf, hz - wallOffset, WALL_T, seg);
-  makeWall(hx - roomHalf, hz + wallOffset, WALL_T, seg);
-  makeWall(hx + roomHalf, hz - wallOffset, WALL_T, seg);
-  makeWall(hx + roomHalf, hz + wallOffset, WALL_T, seg);
-
-  // Цветные порталы и напольные пороги работают как система навигации.
-  addHallWayfinding(hx, hz, roomHalf, accentColor);
+  const wallSections = createHallWallSections(hx, hz, roomHalf, accentColor);
 
   // === ТАБЛИЧКА ===
   const signCanvas = document.createElement('canvas');
@@ -2019,6 +2175,7 @@ hallData.forEach((data) => {
     roomSize, roomHalf, paintings: GALLERY[artist],
     paintingLayoutCount: Math.max(1, Math.ceil(GALLERY[artist].length / 8)) * 8,
     ...refs,
+    wallSections,
     buildBaseX: 0, buildBaseZ: 0, buildProgress: 1
   });
 });
