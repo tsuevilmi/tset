@@ -1670,7 +1670,7 @@ async function checkCatalogUpdates() {
           const currentSlot = currentIndex >= 0
             ? createPaintingSlots(currentHall.x, currentHall.z, currentHall.roomSize, currentHall.paintingLayoutCount)[currentIndex]
             : null;
-          if (currentSlot) loadPaintingIntoSlot(artist, file, currentSlot);
+          if (currentSlot) queuePaintingLoad(artist, file, currentSlot);
         });
       }
     }
@@ -2488,15 +2488,20 @@ function makeArtistLabel(text) {
   return new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.2), mat);
 }
 
+const MAX_PAINTING_TEXTURE_SIZE = 1024;
 function makeOpaqueTexture(image) {
+  const scale = Math.min(
+    1,
+    MAX_PAINTING_TEXTURE_SIZE / Math.max(image.width || 1, image.height || 1)
+  );
   const c = document.createElement('canvas');
-  c.width = image.width;
-  c.height = image.height;
+  c.width = Math.max(1, Math.round(image.width * scale));
+  c.height = Math.max(1, Math.round(image.height * scale));
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(image, 0, 0);
-  
+  ctx.drawImage(image, 0, 0, c.width, c.height);
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearFilter;
@@ -2759,11 +2764,12 @@ function getPaintingStableKey(artist, file) {
   return `${artist}::${file}`;
 }
 
-function loadPaintingIntoSlot(artist, file, slot) {
+function loadPaintingIntoSlot(artist, file, slot, onSettled = null) {
   const paintingData = { artist, file, src: `images/${artist}/${file}` };
   textureLoader.load(
     paintingData.src,
     texture => {
+      try {
       if (!knownGalleryFiles.get(artist)?.has(file)) {
         texture.dispose();
         return;
@@ -2838,10 +2844,48 @@ function loadPaintingIntoSlot(artist, file, slot) {
       paintingRecords.set(getPaintingStableKey(artist, file), {
         artist, file, group, meshes: [pMesh, fMesh], collider, opaqueTex
       });
+      } catch (error) {
+        console.error('Не удалось подготовить картину:', paintingData.src, error);
+      } finally {
+        // The source texture is only used to copy pixels into the capped canvas texture.
+        texture.dispose();
+        if (typeof onSettled === 'function') onSettled();
+      }
     },
     undefined,
-    error => console.error('Ошибка загрузки:', paintingData.src, error)
+    error => {
+      console.error('Ошибка загрузки:', paintingData.src, error);
+      if (typeof onSettled === 'function') onSettled();
+    }
   );
+}
+/* Paintings are loaded in small batches to avoid a startup network/decode/GPU spike. */
+const paintingLoadQueue = [];
+let activePaintingLoads = 0;
+let paintingLoadPumpScheduled = false;
+const MAX_CONCURRENT_PAINTING_LOADS = isLowPowerDevice ? 1 : (isMobile ? 2 : 3);
+
+function schedulePaintingLoadPump() {
+  if (paintingLoadPumpScheduled) return;
+  paintingLoadPumpScheduled = true;
+  requestAnimationFrame(() => {
+    paintingLoadPumpScheduled = false;
+    while (activePaintingLoads < MAX_CONCURRENT_PAINTING_LOADS && paintingLoadQueue.length) {
+      const task = paintingLoadQueue.shift();
+      if (!knownGalleryFiles.get(task.artist)?.has(task.file)) continue;
+      activePaintingLoads++;
+      loadPaintingIntoSlot(task.artist, task.file, task.slot, () => {
+        activePaintingLoads = Math.max(0, activePaintingLoads - 1);
+        schedulePaintingLoadPump();
+      });
+    }
+  });
+}
+
+function queuePaintingLoad(artist, file, slot) {
+  if (!slot || !knownGalleryFiles.get(artist)?.has(file)) return;
+  paintingLoadQueue.push({ artist, file, slot });
+  schedulePaintingLoadPump();
 }
 
 function removePaintingFromWorld(artist, file) {
@@ -2865,6 +2909,7 @@ function removePaintingFromWorld(artist, file) {
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
+const initialPaintingLoads = [];
 artistHalls.forEach(hall => {
   const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, hall.paintings.length);
   hall.paintings.forEach((file, index) => {
@@ -2873,9 +2918,17 @@ artistHalls.forEach(hall => {
       console.error(`Не найдено место для картины ${hall.artist}/${file}`);
       return;
     }
-    loadPaintingIntoSlot(hall.artist, file, slot);
+    initialPaintingLoads.push({
+      artist: hall.artist,
+      file,
+      slot,
+      distance: Math.hypot(slot.x - camera.position.x, slot.z - camera.position.z)
+    });
   });
 });
+// Show nearby halls first; distant paintings continue loading in the background.
+initialPaintingLoads.sort((a, b) => a.distance - b.distance);
+initialPaintingLoads.forEach(task => queuePaintingLoad(task.artist, task.file, task.slot));
 
 /* =========================================================
    МИНИ-КАРТА
