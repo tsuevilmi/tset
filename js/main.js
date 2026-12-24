@@ -3778,30 +3778,90 @@ function startFilmThief(reason) {
     if (reason === 'deleted') filmThiefState.reason = reason;
     return;
   }
+
   camera.updateMatrixWorld(true);
-  const direction = new THREE.Vector3();
-  camera.getWorldDirection(direction);
-  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-  filmThiefEye.position.copy(camera.position)
-    .addScaledVector(direction, 5.2)
-    .addScaledVector(right, 1.0);
-  filmThiefEye.position.y += 0.25;
+  const direction = camera.getWorldDirection(new THREE.Vector3());
+  direction.y = 0;
+  if (direction.lengthSq() < 0.001) direction.set(0, 0, -1);
+  direction.normalize();
+  const right = new THREE.Vector3(-direction.z, 0, direction.x).normalize();
+  const spawnY = Math.max(1.85, camera.position.y + 0.12);
+  const spawnCandidates = [
+    camera.position.clone().addScaledVector(direction, 4.2).addScaledVector(right, 0.9),
+    camera.position.clone().addScaledVector(direction, 3.8).addScaledVector(right, -1.15),
+    camera.position.clone().addScaledVector(right, 3.5),
+    camera.position.clone().addScaledVector(right, -3.5),
+    camera.position.clone().addScaledVector(direction, -3.1)
+  ];
+  const spawn = spawnCandidates.find(point =>
+    !checkCollision(point.x, point.z, spawnY + 0.55, 0.46)
+  ) || spawnCandidates[0];
+  filmThiefEye.position.set(spawn.x, spawnY, spawn.z);
   filmThiefEye.lookAt(camera.position);
+  filmThiefEye.scale.setScalar(1.12);
   filmThiefEye.visible = true;
-  filmThiefState = { reason, elapsed: 0 };
+  filmThiefState = { reason, mode: 'chasing', elapsed: 0 };
+  startNightmareMode();
   if (isMobile && !mobile.runToggle) {
     const runButton = document.getElementById('mobileRun');
     if (runButton) runButton.textContent = 'RUN AWAY';
   }
+  publishLocalMultiplayerState();
 }
 
 function stopFilmThief() {
   filmThiefState = null;
   filmThiefEye.visible = false;
+  stopNightmareMode();
   if (isMobile) {
     const runButton = document.getElementById('mobileRun');
     if (runButton) runButton.textContent = mobile.runToggle ? 'RUN: ON' : 'RUN: OFF';
   }
+}
+
+function beginFilmThiefVanish(reason = 'released') {
+  if (!filmThiefState) {
+    stopNightmareMode();
+    return;
+  }
+  filmThiefState.mode = 'vanishing';
+  filmThiefState.vanishReason = reason;
+  filmThiefState.elapsed = 0;
+  filmThiefState.startScale = filmThiefEye.scale.x || 1.12;
+  stopNightmareMode();
+  publishLocalMultiplayerState();
+}
+
+function moveFilmThiefWithCollision(target, speed, dt) {
+  const horizontalDistance = Math.hypot(target.x - filmThiefEye.position.x, target.z - filmThiefEye.position.z);
+  if (horizontalDistance < 0.001) return;
+  const heading = Math.atan2(target.x - filmThiefEye.position.x, target.z - filmThiefEye.position.z);
+  const travel = Math.min(horizontalDistance, speed * dt);
+  const steps = Math.max(1, Math.ceil(travel / 0.10));
+  const step = travel / steps;
+  const steeringOffsets = [0, 0.48, -0.48, 0.95, -0.95, 1.42, -1.42, Math.PI];
+
+  for (let stepIndex = 0; stepIndex < steps; stepIndex++) {
+    let best = null;
+    let bestScore = Infinity;
+    const currentDistance = Math.hypot(target.x - filmThiefEye.position.x, target.z - filmThiefEye.position.z);
+    for (const offset of steeringOffsets) {
+      const angle = heading + offset;
+      const nextX = filmThiefEye.position.x + Math.sin(angle) * step;
+      const nextZ = filmThiefEye.position.z + Math.cos(angle) * step;
+      if (checkCollision(nextX, nextZ, filmThiefEye.position.y + 0.58, 0.46)) continue;
+      const remaining = Math.hypot(target.x - nextX, target.z - nextZ);
+      const score = remaining + Math.abs(offset) * 0.16;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: nextX, z: nextZ };
+      }
+    }
+    if (!best || (bestScore > currentDistance + 0.42 && stepIndex === 0)) break;
+    filmThiefEye.position.x = best.x;
+    filmThiefEye.position.z = best.z;
+  }
+  filmThiefEye.position.y += (target.y - filmThiefEye.position.y) * Math.min(1, dt * 2.8);
 }
 
 function showFilmReturnNotice() {
@@ -3821,7 +3881,7 @@ function showFilmReturnNotice() {
 
 function finishFilmTheft() {
   if (!heldFilm) {
-    stopFilmThief();
+    beginFilmThiefVanish('released');
     return;
   }
   if (heldFilmGroup && heldFilmGroup.parent === scene && !isMovieDeleted(heldFilm)) {
@@ -3832,14 +3892,32 @@ function finishFilmTheft() {
   heldReelVisual.visible = false;
   filmStatus.classList.remove('show');
   if (isMobile) mobileBtn.textContent = 'VIEW';
-  stopFilmThief();
+  beginFilmThiefVanish('stolen');
   showFilmReturnNotice();
   publishLocalMultiplayerState();
 }
 
 function updateFilmThief(dt) {
-  if (!filmThiefState || !heldFilm) {
-    if (filmThiefState && !heldFilm) stopFilmThief();
+  if (!filmThiefState) return;
+
+  if (filmThiefState.mode === 'vanishing') {
+    filmThiefState.elapsed += dt;
+    const progress = THREE.MathUtils.clamp(filmThiefState.elapsed / 1.25, 0, 1);
+    filmThiefEye.rotation.z += dt * (13 + progress * 25);
+    filmThiefEye.rotation.x += dt * (5 + progress * 8);
+    filmThiefEye.rotation.y += dt * 4;
+    filmThiefEye.position.y += dt * (0.8 + progress * 3.8);
+    filmThiefEye.scale.setScalar(filmThiefState.startScale * (1 - progress) * (1 - progress));
+    if (filmThiefState.elapsed >= 1.25) {
+      filmThiefState = null;
+      filmThiefEye.visible = false;
+      publishLocalMultiplayerState();
+    }
+    return;
+  }
+
+  if (!heldFilm) {
+    beginFilmThiefVanish('released');
     return;
   }
   filmThiefState.elapsed += dt;
@@ -3848,19 +3926,15 @@ function updateFilmThief(dt) {
     camera.position.y + 0.06 + Math.sin(filmThiefState.elapsed * 5.5) * 0.12,
     camera.position.z
   );
-  const delta = target.sub(filmThiefEye.position);
-  const distance = delta.length();
-  if (distance <= 0.92) {
+  if (filmThiefEye.position.distanceTo(target) <= 0.92) {
     finishFilmTheft();
     return;
   }
-  // Sprint speed is 9 m/s, so sustained running can create distance from the eye.
-  const speed = filmThiefState.reason === 'deleted' ? 5.4 : 4.9;
-  filmThiefEye.position.addScaledVector(delta, Math.min(1, speed * dt / Math.max(distance, 0.001)));
+  const speed = filmThiefState.reason === 'deleted' ? 4.2 : 3.9;
+  moveFilmThiefWithCollision(target, speed, dt);
   filmThiefEye.lookAt(camera.position);
-  filmThiefEye.rotateZ(Math.sin(filmThiefState.elapsed * 7) * 0.08);
-  const pulse = 0.9 + Math.sin(filmThiefState.elapsed * 8) * 0.045;
-  filmThiefEye.scale.setScalar(1.45 * pulse);
+  filmThiefEye.rotation.z = Math.sin(filmThiefState.elapsed * 7) * 0.06;
+  filmThiefEye.scale.setScalar(1.12 * (0.97 + Math.sin(filmThiefState.elapsed * 8) * 0.025));
 }
 
 function takeFilm(movie) {
@@ -3890,7 +3964,7 @@ function takeFilm(movie) {
 function dropFilm() {
   if (!heldFilm) return;
   const droppedFilmWasDeleted = isMovieDeleted(heldFilm);
-  stopFilmThief();
+  const wasBeingChased = !!filmThiefState && filmThiefState.mode === 'chasing';
   heldFilm = null;
   heldReelVisual.visible = false;
   if (heldFilmGroup && !droppedFilmWasDeleted && heldFilmGroup.parent === scene) heldFilmGroup.visible = true;
@@ -3898,6 +3972,8 @@ function dropFilm() {
   filmStatus.classList.remove('show');
   hint.textContent = 'ПЛЁНКА ПОЛОЖЕНА ОБРАТНО';
   if (isMobile) mobileBtn.textContent = 'VIEW';
+  if (wasBeingChased) beginFilmThiefVanish('dropped');
+  else stopFilmThief();
   publishLocalMultiplayerState();
 }
 
