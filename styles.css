@@ -234,18 +234,9 @@
     object-fit:fill; border:0; background:#000;
     will-change:transform; backface-visibility:hidden;
   }
-  #movieVideoSource.projected-video {
-    opacity:1; visibility:visible; pointer-events:none;
-  }
-  /* Map native mobile video over the exact projected cinema screen quadrilateral. */
-  body.mobile #movieVideoSource.projected-video {
-    position:fixed;
-    max-width:none;
-    max-height:none;
-    object-fit:fill;
-    transform-origin:0 0;
-    filter:brightness(1.28) contrast(1.06);
-  }
+  /* Projection stays in WebGL on the cinema screen; the source video remains a tiny invisible decoder. */
+  #movieVideoSource.projected-video { opacity:0.001; pointer-events:none; }
+
   #movieLookMode.active { color:#171717; background:#e4c28b; border-color:#fff1d2; }
   /* Video stays in the viewport at a tiny size when not projected, so mobile Safari keeps decoding. */
   #movieHudTop { display:flex; justify-content:space-between; align-items:center; gap:12px; }
