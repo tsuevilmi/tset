@@ -3896,46 +3896,6 @@ function regenerateNightmareMaze() {
     });
   };
 
-  const wallWidth = horizontal ? length : wallThickness;
-    const wallDepth = horizontal ? wallThickness : length;
-    const minX = x - wallWidth / 2, maxX = x + wallWidth / 2;
-    const minZ = z - wallDepth / 2, maxZ = z + wallDepth / 2;
-    const overlaps = (px, pz, radius) => {
-      const nx = THREE.MathUtils.clamp(px, minX, maxX);
-      const nz = THREE.MathUtils.clamp(pz, minZ, maxZ);
-      return Math.hypot(px - nx, pz - nz) < radius;
-    };
-    if (overlaps(camera.position.x, camera.position.z, 2.8) ||
-        (filmThiefEye.visible && overlaps(filmThiefEye.position.x, filmThiefEye.position.z, 2.2))) return;
-    // Test three points only; do not sample every few centimetres.
-    for (const t of [-0.38, 0, 0.38]) {
-      const px = x + (horizontal ? t * length : 0);
-      const pz = z + (horizontal ? 0 : t * length);
-      if (checkCollision(px, pz, 0.34, 0.24)) return;
-    }
-    const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
-    mesh.position.set(x, 1.425, z);
-    mesh.scale.set(wallWidth, 2.85, wallDepth);
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    scene.add(mesh);
-    nightmareMazeMeshes.push(mesh);
-    const collider = {
-      minX, maxX, minZ, maxZ, minY: 0, maxY: 2.85, enabled: true
-    };
-    nightmareMazeColliders.push(collider);
-    registerNightmareMazeCollider(collider);
-    const mapWall = { x, z, w: wallWidth, d: wallDepth };
-    mapWalls.push(mapWall);
-    nightmareMazeMapWalls.push(mapWall);
-    nightmareMazeSegments.push({
-      mesh, collider, mapWall, x, z, horizontal, tileSize: Math.min(cellW, cellH),
-      baseLength: length, wallThickness, currentHeight: 2.85,
-      fromHeight: 2.85, targetHeight: 2.85, isOpen: false,
-      transitionStart: 0, transitionDuration: 1500
-    });
-  };
-
   // Extend each segment so adjacent edges overlap at corners instead of leaving pinholes.
   const wallLengthX = cellW + wallThickness;
   const wallLengthZ = cellH + wallThickness;
