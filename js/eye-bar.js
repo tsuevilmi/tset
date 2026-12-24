@@ -317,7 +317,7 @@ for (let index = 0; index < 3; index++) {
 const eyeBarBottleShelfZ = EYE_BAR_BACK_Z - EYE_BAR_WALL / 2 - 0.09;
 addEyeBarBox(
   new THREE.BoxGeometry(5.4, 0.12, 0.42),
-  eyeBarBlackMat, EYE_BAR_CENTER_X, 2.62, eyeBarBottleShelfZ
+  eyeBarBlackMat, EYE_BAR_CENTER_X, 1.43, eyeBarBottleShelfZ
 );
 const bottleMaterials = [
   new THREE.MeshPhysicalMaterial({ color: 0x164b36, roughness: 0.18, metalness: 0.12, transmission: 0.12 }),
@@ -344,7 +344,7 @@ for (let index = 0; index < 7; index++) {
   const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 10), bottleCorkMaterial);
   cork.position.y = 0.92;
   bottle.add(cork);
-  bottle.position.set(x, 2.68, eyeBarBottleShelfZ - 0.18);
+  bottle.position.set(x, 1.43, eyeBarBottleShelfZ - 0.18);
   bottle.rotation.z = (index % 2 ? 1 : -1) * 0.025;
   scene.add(bottle);
 }
