@@ -3677,6 +3677,9 @@ function ensureNightmareAudioContext() {
     try { nightmareAudioContext = new AudioContextCtor(); }
     catch (error) { console.info('Horror audio unavailable:', error); return null; }
   }
+  if (nightmareAudioContext.state === 'suspended') {
+    nightmareAudioContext.resume().catch(() => {});
+  }
   return nightmareAudioContext;
 }
 
@@ -3808,9 +3811,23 @@ function startFilmThief(reason) {
     camera.position.clone().addScaledVector(right, -3.5),
     camera.position.clone().addScaledVector(direction, -3.1)
   ];
-  const spawn = spawnCandidates.find(point =>
+  let spawn = spawnCandidates.find(point =>
     !checkCollision(point.x, point.z, spawnY + 0.55, 0.58)
-  ) || spawnCandidates[0];
+  );
+  if (!spawn) {
+    for (const radius of [1.5, 2.2, 3.0, 3.8, 4.6]) {
+      for (let index = 0; index < 24 && !spawn; index++) {
+        const angle = (index / 24) * Math.PI * 2;
+        const candidate = camera.position.clone().add(
+          new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
+        );
+        if (!checkCollision(candidate.x, candidate.z, spawnY + 0.55, 0.58)) spawn = candidate;
+      }
+    }
+  }
+  // The player's current position is itself collision-free; this last resort
+  // keeps the pursuer visible if the surrounding corridors are temporarily sealed.
+  if (!spawn) spawn = camera.position.clone().addScaledVector(right, 0.9);
   filmThiefEye.position.set(spawn.x, spawnY, spawn.z);
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.scale.setScalar(1.12);
