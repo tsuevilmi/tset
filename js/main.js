@@ -3782,7 +3782,7 @@ function setRemoteNightmareFaces() {
 }
 
 function pauseGalleryRadioForNightmare() {
-  nightmareRadioWasPlaying = galleryRadioStarted && !galleryRadio.paused;
+  nightmareRadioWasPlaying = galleryRadioStarted;
   nightmareRadioSavedVolume = Number.isFinite(galleryRadio.volume)
     ? galleryRadio.volume
     : galleryRadioCurrentVolume;
