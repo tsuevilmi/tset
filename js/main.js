@@ -3491,7 +3491,6 @@ const thiefBezelMaterial = new THREE.MeshStandardMaterial({
 });
 const thiefPupilMaterial = new THREE.MeshBasicMaterial({ color: 0xff1717 });
 const thiefGlintMaterial = new THREE.MeshBasicMaterial({ color: 0xffd0d0 });
-const thiefGlow = new THREE.PointLight(0xff001e, 1.35, 5.2, 2);
 
 function createPursuerEye() {
   const root = new THREE.Group();
@@ -3506,10 +3505,7 @@ function createPursuerEye() {
   const glint = new THREE.Mesh(thiefGlintGeometry, thiefGlintMaterial);
   glint.position.set(-0.085, 0.09, 0.69);
   root.add(glint);
-  const glow = thiefGlow.clone();
-  glow.position.set(0, 0, 0.78);
-  root.add(glow);
-  root.scale.setScalar(1.12);
+  root.scale.setScalar(1);
   root.visible = false;
   root.renderOrder = 20;
   return root;
@@ -3596,7 +3592,7 @@ function updateRemoteFilmThiefEyes(dt) {
       }
       eye.rotation.z += dt * (10 + progress * 18);
       eye.rotation.x += dt * 5;
-      eye.scale.setScalar(1.12 * Math.pow(1 - progress, 1.5));
+      eye.scale.setScalar(Math.pow(1 - progress, 1.5));
       eye.position.y += dt * (1.2 + progress * 2.8);
       if (progress >= 1) {
         // Keep the hidden entry until the owner clears the network state,
@@ -3605,7 +3601,7 @@ function updateRemoteFilmThiefEyes(dt) {
       }
     } else {
       eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length) * 0.08;
-      eye.scale.setScalar(1.12 * (0.96 + Math.sin(performance.now() * 0.006) * 0.035));
+      eye.scale.setScalar(0.96 + Math.sin(performance.now() * 0.006) * 0.035);
     }
   }
 }
@@ -3831,7 +3827,7 @@ function startFilmThief(reason) {
   if (!spawn) spawn = camera.position.clone().addScaledVector(right, 0.9);
   filmThiefEye.position.set(spawn.x, spawnY, spawn.z);
   filmThiefEye.lookAt(camera.position);
-  filmThiefEye.scale.setScalar(1.12);
+  filmThiefEye.scale.setScalar(1);
   filmThiefEye.visible = true;
   filmThiefState = {
     reason, mode: 'chasing', elapsed: 0,
@@ -3863,7 +3859,7 @@ function beginFilmThiefVanish(reason = 'released') {
   filmThiefState.mode = 'vanishing';
   filmThiefState.vanishReason = reason;
   filmThiefState.elapsed = 0;
-  filmThiefState.startScale = filmThiefEye.scale.x || 1.12;
+  filmThiefState.startScale = filmThiefEye.scale.x || 1;
   stopNightmareMode();
   if (isMobile) {
     const runButton = document.getElementById('mobileRun');
@@ -4007,7 +4003,7 @@ function updateFilmThief(dt) {
   moveFilmThiefWithCollision(waypoint, speed, dt);
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.rotation.z = Math.sin(filmThiefState.elapsed * 7) * 0.06;
-  filmThiefEye.scale.setScalar(1.12 * (0.97 + Math.sin(filmThiefState.elapsed * 8) * 0.025));
+  filmThiefEye.scale.setScalar(0.97 + Math.sin(filmThiefState.elapsed * 8) * 0.025);
 }
 
 function takeFilm(movie) {
