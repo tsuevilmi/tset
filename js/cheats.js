@@ -1,7 +1,10 @@
 // Browser-console helpers for local gallery debugging.
-export function installCheats({ setFlyMode }) {
+export function installCheats({ setFlyMode, setFloorVisible, setCeilingVisible }) {
   if (typeof setFlyMode !== 'function') {
     throw new TypeError('installCheats requires a setFlyMode function.');
+  }
+  if (typeof setFloorVisible !== 'function' || typeof setCeilingVisible !== 'function') {
+    throw new TypeError('installCheats requires floor and ceiling visibility handlers.');
   }
 
   function normalizeBoolean(value) {
@@ -17,24 +20,45 @@ export function installCheats({ setFlyMode }) {
   function fly(value) {
     const enabled = normalizeBoolean(value);
     const currentState = setFlyMode(enabled);
-    console.info(`[Gallery] Fly mode: ${currentState ? 'ON' : 'OFF'}`);
+    console.info(\`[Gallery] Fly mode: \${currentState ? 'ON' : 'OFF'}\`);
+    return currentState;
+  }
+
+  function galleryFloor(value) {
+    const visible = normalizeBoolean(value);
+    const currentState = setFloorVisible(visible);
+    console.info(\`[Gallery] Floor: \${currentState ? 'VISIBLE' : 'HIDDEN'} (local only)\`);
+    return currentState;
+  }
+
+  function galleryCeiling(value) {
+    const visible = normalizeBoolean(value);
+    const currentState = setCeilingVisible(visible);
+    console.info(\`[Gallery] Ceiling: \${currentState ? 'VISIBLE' : 'HIDDEN'} (local only)\`);
     return currentState;
   }
 
   function galleryCommand(input) {
-    const match = String(input ?? '').trim().match(/^\/fly\s+(true|false)$/i);
+    const match = String(input ?? '').trim().match(/^\/(fly|floor|ceiling)\s+(true|false)$/i);
     if (!match) {
-      console.warn('Unknown gallery command. Try: galleryCommand("/fly true") or galleryCommand("/fly false")');
+      console.warn('Use /fly true|false, /floor true|false, or /ceiling true|false inside galleryCommand("...")');
       return false;
     }
-    fly(match[1]);
+
+    const command = match[1].toLowerCase();
+    const value = match[2];
+    if (command === 'fly') fly(value);
+    else if (command === 'floor') galleryFloor(value);
+    else galleryCeiling(value);
     return true;
   }
 
-  // DevTools accepts JavaScript expressions, so the slash command is passed as a string.
+  // DevTools accepts JavaScript expressions, so slash commands are passed as strings.
   window.fly = fly;
+  window.galleryFloor = galleryFloor;
+  window.galleryCeiling = galleryCeiling;
   window.galleryCommand = galleryCommand;
 
-  console.info('[Gallery] Console cheats ready: fly(true), fly(false), galleryCommand("/fly true")');
-  return { fly, galleryCommand };
+  console.info('[Gallery] Cheats ready: fly(true/false), galleryFloor(true/false), galleryCeiling(true/false)');
+  return { fly, galleryFloor, galleryCeiling, galleryCommand };
 }
