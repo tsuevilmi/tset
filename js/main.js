@@ -3533,7 +3533,38 @@ const nightmareMazeMeshes = [];
 const nightmareMazeSegments = [];
 const nightmareMazeAnimatingSegments = [];
 const nightmareMazeColliders = [];
+const nightmareMazeCollisionGrid = new Map();
+const NIGHTMARE_COLLISION_CELL_SIZE = 8;
 const nightmareMazeMapWalls = [];
+
+function registerNightmareMazeCollider(collider) {
+  const keys = [];
+  const minCellX = Math.floor(collider.minX / NIGHTMARE_COLLISION_CELL_SIZE);
+  const maxCellX = Math.floor(collider.maxX / NIGHTMARE_COLLISION_CELL_SIZE);
+  const minCellZ = Math.floor(collider.minZ / NIGHTMARE_COLLISION_CELL_SIZE);
+  const maxCellZ = Math.floor(collider.maxZ / NIGHTMARE_COLLISION_CELL_SIZE);
+  for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+    for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+      const key = `${cellX},${cellZ}`;
+      let bucket = nightmareMazeCollisionGrid.get(key);
+      if (!bucket) nightmareMazeCollisionGrid.set(key, bucket = []);
+      bucket.push(collider);
+      keys.push(key);
+    }
+  }
+  collider.nightmareGridKeys = keys;
+}
+
+function unregisterNightmareMazeCollider(collider) {
+  for (const key of collider.nightmareGridKeys || []) {
+    const bucket = nightmareMazeCollisionGrid.get(key);
+    if (!bucket) continue;
+    const index = bucket.indexOf(collider);
+    if (index >= 0) bucket.splice(index, 1);
+    if (!bucket.length) nightmareMazeCollisionGrid.delete(key);
+  }
+  collider.nightmareGridKeys = [];
+}
 const nightmareMazeMaterial = new THREE.MeshStandardMaterial({
   color: 0x250008, roughness: 0.92, metalness: 0.03,
   emissive: 0x2d0008, emissiveIntensity: 0.42
@@ -3612,11 +3643,8 @@ function updateRemoteFilmThiefEyes(dt) {
 }
 
 function removeNightmareMaze() {
-  const colliderSet = new Set(nightmareMazeColliders);
   const mapWallSet = new Set(nightmareMazeMapWalls);
-  for (let index = colliders.length - 1; index >= 0; index--) {
-    if (colliderSet.has(colliders[index])) colliders.splice(index, 1);
-  }
+  nightmareMazeColliders.forEach(unregisterNightmareMazeCollider);
   for (let index = mapWalls.length - 1; index >= 0; index--) {
     if (mapWallSet.has(mapWalls[index])) mapWalls.splice(index, 1);
   }
@@ -3692,8 +3720,13 @@ function regenerateNightmareMaze() {
       mesh.receiveShadow = false;
       scene.add(mesh);
       nightmareMazeMeshes.push(mesh);
-      const collider = addCollider(x, z, wallWidth, wallDepth, 2.85);
+      const collider = {
+        minX: x - wallWidth / 2, maxX: x + wallWidth / 2,
+        minZ: z - wallDepth / 2, maxZ: z + wallDepth / 2,
+        minY: 0, maxY: 2.85, enabled: true
+      };
       nightmareMazeColliders.push(collider);
+      registerNightmareMazeCollider(collider);
       const mapWall = { x, z, w: wallWidth, d: wallDepth };
       mapWalls.push(mapWall);
       nightmareMazeMapWalls.push(mapWall);
@@ -3705,7 +3738,7 @@ function regenerateNightmareMaze() {
       });
     }
   }
-  nightmareMazeNextShiftAt = performance.now() + 7600;
+  nightmareMazeNextShiftAt = performance.now() + (isMobile ? 12500 : 7600);
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
@@ -3738,8 +3771,9 @@ function scheduleNightmareMazeChange(now) {
   // per-frame animation bounded on desktop and mobile devices.
   closedCandidates.sort((a, b) => a.rank - b.rank);
   openCandidates.sort((a, b) => a.rank - b.rank);
-  const gatesToOpen = closedCandidates.slice(0, 2);
-  const gatesToClose = openCandidates.slice(-2);
+  const gatesPerDirection = isMobile ? 1 : 2;
+  const gatesToOpen = closedCandidates.slice(0, gatesPerDirection);
+  const gatesToClose = openCandidates.slice(-gatesPerDirection);
   const beginGateTransition = (candidate, open) => {
     const segment = candidate.segment;
     segment.isOpen = open;
@@ -3758,7 +3792,7 @@ function scheduleNightmareMazeChange(now) {
 
   gatesToOpen.forEach(candidate => beginGateTransition(candidate, true));
   gatesToClose.forEach(candidate => beginGateTransition(candidate, false));
-  nightmareMazeNextShiftAt = now + 9800;
+  nightmareMazeNextShiftAt = now + (isMobile ? 14500 : 9800);
 }
 
 function ensureNightmareAudioContext() {
@@ -3934,7 +3968,7 @@ function startNightmareMode() {
     document.getElementById('game').appendChild(nightmareRedOverlay);
   }
   nightmareRedOverlay.classList.add('active');
-  renderer.domElement.style.filter = 'brightness(.42) contrast(1.25) saturate(1.12)';
+  renderer.domElement.style.filter = isMobile ? '' : 'brightness(.42) contrast(1.25) saturate(1.12)';
   startNightmareMusic();
   regenerateNightmareMaze();
   setRemoteNightmareFaces();
@@ -3955,8 +3989,10 @@ function stopNightmareMode() {
 function updateNightmareMode() {
   if (!nightmareModeActive) return;
   const now = performance.now();
-  const pulse = 0.40 + (Math.sin(now * 0.0026) + 1) * 0.025;
-  renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
+  if (!isMobile) {
+    const pulse = 0.40 + (Math.sin(now * 0.0026) + 1) * 0.025;
+    renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
+  }
   updateNightmareTimer(now);
 
   if (nightmareMazeNextShiftAt && now >= nightmareMazeNextShiftAt) {
@@ -5134,10 +5170,26 @@ const PLAYER_HEIGHT = 1.7;
 
 function checkCollision(x, z, y, radius = PLAYER_RADIUS) {
   for (const c of colliders) {
-    if (c.enabled === false) continue;
     if (x + radius > c.minX && x - radius < c.maxX &&
         z + radius > c.minZ && z - radius < c.maxZ &&
         y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
+  }
+
+  const mazeMinX = Math.floor((x - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+  const mazeMaxX = Math.floor((x + radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+  const mazeMinZ = Math.floor((z - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+  const mazeMaxZ = Math.floor((z + radius) / NIGHTMARE_COLLISION_CELL_SIZE);
+  for (let cellZ = mazeMinZ; cellZ <= mazeMaxZ; cellZ++) {
+    for (let cellX = mazeMinX; cellX <= mazeMaxX; cellX++) {
+      const bucket = nightmareMazeCollisionGrid.get(`${cellX},${cellZ}`);
+      if (!bucket) continue;
+      for (const c of bucket) {
+        if (c.enabled === false) continue;
+        if (x + radius > c.minX && x - radius < c.maxX &&
+            z + radius > c.minZ && z - radius < c.maxZ &&
+            y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
+      }
+    }
   }
 
   // Картины проверяются только в соседних пространственных ячейках, а не все сразу.
