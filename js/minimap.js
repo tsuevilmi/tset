@@ -84,6 +84,26 @@ export function createMinimap({
       const position = avatar.targetPosition || avatar.root?.position;
       if (position) drawPlayerDot(position.x, position.z, avatar.color, 3.2);
     }
-    drawPlayerDot(camera.position.x, camera.position.z, getLocalPlayerColor(), 4.0);
+    // The local player is a navigation arrow, pointing along the camera heading.
+    if (!isInsideSecretRoom(camera.position.x, camera.position.z)) {
+      const px = cx + camera.position.x * scale;
+      const py = cy + camera.position.z * scale;
+      const color = getLocalPlayerColor();
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-getYaw());
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(5.2, 5);
+      ctx.lineTo(0, 2.5);
+      ctx.lineTo(-5.2, 5);
+      ctx.closePath();
+      ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? color : '#c4473e';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(30,28,25,0.9)';
+      ctx.stroke();
+      ctx.restore();
+    }
   };
 }
