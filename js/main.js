@@ -3342,14 +3342,16 @@ function parkMovieVideoElement() {
   projectionVideoElement.style.top = '3px';
   projectionVideoElement.style.right = 'auto';
   projectionVideoElement.style.bottom = 'auto';
-  // Keep the decoded video surface large enough for mobile Safari to expose frames to Canvas.
-  projectionVideoElement.style.width = isMobile ? '16px' : '2px';
-  projectionVideoElement.style.height = isMobile ? '9px' : '2px';
+  projectionVideoElement.style.width = isMobile ? '32px' : '2px';
+  projectionVideoElement.style.height = isMobile ? '18px' : '2px';
   projectionVideoElement.style.maxWidth = 'none';
   projectionVideoElement.style.maxHeight = 'none';
   projectionVideoElement.style.aspectRatio = 'auto';
   projectionVideoElement.style.opacity = '0.01';
   projectionVideoElement.style.transform = 'none';
+  projectionVideoElement.style.webkitTransform = 'none';
+  projectionVideoElement.style.transformOrigin = '0 0';
+  projectionVideoElement.style.filter = 'none';
   projectionVideoElement.style.border = '0';
   projectionVideoElement.style.borderRadius = '0';
   projectionVideoElement.style.boxShadow = 'none';
@@ -3359,8 +3361,76 @@ function parkMovieVideoElement() {
 }
 
 function updateMovieVideoOverlay() {
-  // Video is rendered on the 3D cinema screen, never over the player's HUD.
-  if (projectionVideoElement?.classList.contains('projected-video')) parkMovieVideoElement();
+  if (!isMobile || !isProjecting || !moviePlayback || moviePlayback.type !== 'video' ||
+      !moviePlayback.video || moviePlayback.video.videoWidth <= 0 ||
+      !isLocalPlayerInsideCinema(0)) {
+    if (projectionVideoElement?.classList.contains('projected-video')) parkMovieVideoElement();
+    return;
+  }
+
+  const video = moviePlayback.video;
+  const screenWidth = cinemaScreen.geometry?.parameters?.width;
+  const screenHeight = cinemaScreen.geometry?.parameters?.height;
+  if (!(screenWidth > 0 && screenHeight > 0)) {
+    parkMovieVideoElement();
+    return;
+  }
+
+  camera.updateMatrixWorld(true);
+  cinemaScreen.updateMatrixWorld(true);
+  const halfW = screenWidth / 2;
+  const halfH = screenHeight / 2;
+  const localCorners = [
+    new THREE.Vector3(-halfW, halfH, 0),
+    new THREE.Vector3(halfW, halfH, 0),
+    new THREE.Vector3(halfW, -halfH, 0),
+    new THREE.Vector3(-halfW, -halfH, 0)
+  ];
+  const viewportWidth = Math.max(1, window.innerWidth);
+  const viewportHeight = Math.max(1, window.innerHeight);
+  const quad = [];
+  for (const localCorner of localCorners) {
+    const point = localCorner.applyMatrix4(cinemaScreen.matrixWorld).project(camera);
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+        !Number.isFinite(point.z) || point.z < -1 || point.z > 1) {
+      parkMovieVideoElement();
+      return;
+    }
+    quad.push([(point.x + 1) * viewportWidth / 2, (1 - point.y) * viewportHeight / 2]);
+  }
+
+  const sourceWidth = video.videoWidth;
+  const sourceHeight = video.videoHeight;
+  const transform = solveProjectiveTransform(sourceWidth, sourceHeight, quad);
+  if (!transform || transform.some(value => !Number.isFinite(value))) {
+    parkMovieVideoElement();
+    return;
+  }
+
+  const [a, b, c, d, e, f, g, h] = transform;
+  const cssMatrix = `matrix3d(${a},${d},0,${g},${b},${e},0,${h},0,0,1,0,${c},${f},0,1)`;
+  video.classList.add('projected-video');
+  video.style.position = 'fixed';
+  video.style.left = '0px';
+  video.style.top = '0px';
+  video.style.right = 'auto';
+  video.style.bottom = 'auto';
+  video.style.width = `${sourceWidth}px`;
+  video.style.height = `${sourceHeight}px`;
+  video.style.maxWidth = 'none';
+  video.style.maxHeight = 'none';
+  video.style.opacity = '1';
+  video.style.visibility = 'visible';
+  video.style.transformOrigin = '0 0';
+  video.style.transform = cssMatrix;
+  video.style.webkitTransform = cssMatrix;
+  video.style.objectFit = 'fill';
+  video.style.filter = 'brightness(1.28) contrast(1.06)';
+  video.style.border = '0';
+  video.style.borderRadius = '0';
+  video.style.boxShadow = 'none';
+  video.style.zIndex = '12';
+  cinemaScreen.visible = false;
 }
 
 function makeMovieErrorTexture(error) {
@@ -3403,6 +3473,7 @@ function isLocalPlayerInsideCinema(margin = 0.35) {
 
 function syncCinemaPresence() {
   const inside = isLocalPlayerInsideCinema(0);
+  if (heldFilm && !inside && !filmThiefState) startFilmThief('leaving');
   if (inside === cinemaWasInside) return;
   cinemaWasInside = inside;
   if (!inside) {
@@ -3468,21 +3539,26 @@ heldReelVisual = makeHandReel();
 
 const filmThiefEye = new THREE.Group();
 const thiefBodyMaterial = new THREE.MeshStandardMaterial({
-  color: 0x030306, roughness: 0.2, metalness: 0.18, emissive: 0x080006
+  color: 0x030306, roughness: 0.2, metalness: 0.18,
+  emissive: 0x180008, emissiveIntensity: 0.65
 });
 const thiefEyeWhiteMaterial = new THREE.MeshBasicMaterial({ color: 0xe7e4e6 });
-const thiefIrisMaterial = new THREE.MeshStandardMaterial({
-  color: 0x9d001b, emissive: 0x65000d, emissiveIntensity: 1.4, roughness: 0.2
-});
+const thiefIrisMaterial = new THREE.MeshBasicMaterial({ color: 0xff1738 });
 const thiefPupilMaterial = new THREE.MeshBasicMaterial({ color: 0x050006 });
-filmThiefEye.add(new THREE.Mesh(new THREE.SphereGeometry(0.38, 28, 22), thiefBodyMaterial));
-const thiefEyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.155, 20, 16), thiefEyeWhiteMaterial);
+filmThiefEye.add(new THREE.Mesh(new THREE.SphereGeometry(0.48, 28, 22), thiefBodyMaterial));
+const thiefHalo = new THREE.Mesh(
+  new THREE.TorusGeometry(0.61, 0.055, 10, 48),
+  new THREE.MeshBasicMaterial({ color: 0xff1738 })
+);
+thiefHalo.position.z = 0.12;
+filmThiefEye.add(thiefHalo);
+const thiefEyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.205, 20, 16), thiefEyeWhiteMaterial);
 thiefEyeWhite.position.set(0, 0.015, 0.326);
 filmThiefEye.add(thiefEyeWhite);
-const thiefIris = new THREE.Mesh(new THREE.SphereGeometry(0.092, 20, 16), thiefIrisMaterial);
+const thiefIris = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), thiefIrisMaterial);
 thiefIris.position.set(0, 0.015, 0.445);
 filmThiefEye.add(thiefIris);
-const thiefPupil = new THREE.Mesh(new THREE.SphereGeometry(0.044, 16, 12), thiefPupilMaterial);
+const thiefPupil = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), thiefPupilMaterial);
 thiefPupil.position.set(0, 0.015, 0.514);
 filmThiefEye.add(thiefPupil);
 for (let index = 0; index < 3; index++) {
@@ -3495,11 +3571,12 @@ for (let index = 0; index < 3; index++) {
   tendril.position.set((index - 1) * 0.2, (index - 1) * 0.13, -0.48);
   filmThiefEye.add(tendril);
 }
-const thiefGlow = new THREE.PointLight(0x690016, 0.65, 2.8, 2);
-thiefGlow.position.set(0, 0, 0.42);
+const thiefGlow = new THREE.PointLight(0xff001e, 2.4, 7.5, 2);
+thiefGlow.position.set(0, 0, 0.52);
 filmThiefEye.add(thiefGlow);
 filmThiefEye.visible = false;
-filmThiefEye.scale.setScalar(0.9);
+filmThiefEye.scale.setScalar(1.45);
+filmThiefEye.renderOrder = 20;
 scene.add(filmThiefEye);
 let filmThiefState = null;
 let filmReturnNotice = null;
@@ -3513,10 +3590,15 @@ function startFilmThief(reason) {
     if (reason === 'deleted') filmThiefState.reason = reason;
     return;
   }
+  camera.updateMatrixWorld(true);
   const direction = new THREE.Vector3();
   camera.getWorldDirection(direction);
-  filmThiefEye.position.copy(camera.position).addScaledVector(direction, -4.8);
-  filmThiefEye.position.y += 0.45;
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+  filmThiefEye.position.copy(camera.position)
+    .addScaledVector(direction, 5.2)
+    .addScaledVector(right, 1.0);
+  filmThiefEye.position.y += 0.25;
+  filmThiefEye.lookAt(camera.position);
   filmThiefEye.visible = true;
   filmThiefState = { reason, elapsed: 0 };
 }
@@ -3576,12 +3658,13 @@ function updateFilmThief(dt) {
     finishFilmTheft();
     return;
   }
-  const speed = filmThiefState.reason === 'deleted' ? 8.0 : 6.6;
+  // Sprint speed is 9 m/s, so sustained running can create distance from the eye.
+  const speed = filmThiefState.reason === 'deleted' ? 5.4 : 4.9;
   filmThiefEye.position.addScaledVector(delta, Math.min(1, speed * dt / Math.max(distance, 0.001)));
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.rotateZ(Math.sin(filmThiefState.elapsed * 7) * 0.08);
   const pulse = 0.9 + Math.sin(filmThiefState.elapsed * 8) * 0.045;
-  filmThiefEye.scale.setScalar(pulse);
+  filmThiefEye.scale.setScalar(1.45 * pulse);
 }
 
 function takeFilm(movie) {
@@ -4096,15 +4179,15 @@ async function loadProjectionItem(index) {
       playback.loading = false;
       video.playbackRate = playback.speed;
       {
-        const maxTextureEdge = isMobile ? 1280 : 1920;
+        const maxTextureEdge = isMobile ? 960 : 1920;
         const frameScale = Math.min(1, maxTextureEdge / Math.max(video.videoWidth, video.videoHeight));
         const videoCanvas = document.createElement('canvas');
         videoCanvas.width = Math.max(1, Math.round(video.videoWidth * frameScale));
         videoCanvas.height = Math.max(1, Math.round(video.videoHeight * frameScale));
         const videoCtx = videoCanvas.getContext('2d', { alpha: false, desynchronized: true });
         if (!videoCtx) throw new Error('Браузер не смог создать canvas для видеокадров.');
-        // Mobile display panels are often dimmer; lift midtones directly in the video texture.
-        if (isMobile) videoCtx.filter = 'brightness(1.38) contrast(1.06)';
+        // A native mobile video layer is projected over the exact 3D cinema screen quad.
+        if (isMobile) videoCtx.filter = 'brightness(1.28) contrast(1.06)';
         drawImageContain(videoCtx, video, videoCanvas.width, videoCanvas.height);
 
         const texture = new THREE.CanvasTexture(videoCanvas);
