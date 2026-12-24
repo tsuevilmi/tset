@@ -3546,7 +3546,9 @@ function finishFilmTheft() {
     stopFilmThief();
     return;
   }
-  if (heldFilmGroup && heldFilmGroup.parent === scene) heldFilmGroup.visible = true;
+  if (heldFilmGroup && heldFilmGroup.parent === scene && !isMovieDeleted(heldFilm)) {
+    heldFilmGroup.visible = true;
+  }
   heldFilm = null;
   heldFilmGroup = null;
   heldReelVisual.visible = false;
@@ -3583,6 +3585,11 @@ function updateFilmThief(dt) {
 }
 
 function takeFilm(movie) {
+  if (isMovieDeleted(movie)) {
+    hint.textContent = 'ЭТА ПЛЁНКА УЖЕ УДАЛЕНА';
+    hint.classList.add('show');
+    return;
+  }
   if (heldFilm) {
     hint.textContent = `УЖЕ ВЗЯТА ПЛЁНКА «${heldFilm.title}» · Q — ПОЛОЖИТЬ`;
     return;
@@ -3603,10 +3610,11 @@ function takeFilm(movie) {
 
 function dropFilm() {
   if (!heldFilm) return;
+  const droppedFilmWasDeleted = isMovieDeleted(heldFilm);
   stopFilmThief();
   heldFilm = null;
   heldReelVisual.visible = false;
-  if (heldFilmGroup) heldFilmGroup.visible = true;
+  if (heldFilmGroup && !droppedFilmWasDeleted && heldFilmGroup.parent === scene) heldFilmGroup.visible = true;
   heldFilmGroup = null;
   filmStatus.classList.remove('show');
   hint.textContent = 'ПЛЁНКА ПОЛОЖЕНА ОБРАТНО';
