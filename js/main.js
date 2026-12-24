@@ -2752,7 +2752,7 @@ function findMovieByStableKey(key, title = '') {
   let found = MOVIES.find(movie => getMovieStableKey(movie) === wanted);
   if (!found && title) {
     const normalTitle = String(title).trim().toLowerCase();
-    found = MOVIES.find(movie => String(movie.title || movie.name || '').trim().toLowerCase() === normalTitle);
+    found = MOVIES.find(movie => movie && String(movie.title || movie.name || '').trim().toLowerCase() === normalTitle);
   }
   return found || null;
 }
