@@ -16,14 +16,14 @@ export function createBuilders(scene, camera) {
     root.add(eyeball);
 
     const redPupil = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 14), red);
-    redPupil.position.set(0, 0, 0.30);
+    redPupil.position.set(0, 0, -0.30);
     root.add(redPupil);
 
     const glint = new THREE.Mesh(
       new THREE.SphereGeometry(0.025, 10, 8),
       new THREE.MeshBasicMaterial({ color: 0xffc0c0 })
     );
-    glint.position.set(-0.04, 0.05, 0.414);
+    glint.position.set(-0.04, 0.05, -0.414);
     root.add(glint);
 
     root.visible = false;
