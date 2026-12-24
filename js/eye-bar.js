@@ -216,52 +216,31 @@ for (let index = 0; index < eyeBarTableCenters.length; index++) {
 }
 
 // Reuse the pursuer eye rig with friendly behavior and red pupils, without aura.
-const eyeBarFriendlyPalettes = [
-  {
-    edge: 0x52dff0, shell: 0xe7f7ff, bezel: 0x43d9ef,
-    bezelGlow: 0x115e70, pupil: 0xe0002a
-  },
-  {
-    edge: 0xff8bd5, shell: 0xffeff8, bezel: 0xff80cd,
-    bezelGlow: 0x70264f, pupil: 0xe0002a
-  },
-  {
-    edge: 0xffd58b, shell: 0xfff5df, bezel: 0xffcc75,
-    bezelGlow: 0x73501d, pupil: 0xe0002a
-  }
-];
-const eyeBarFriendlyMaterials = eyeBarFriendlyPalettes.map(palette => ({
+const eyeBarFriendlyMaterials = {
   shell: new THREE.MeshPhysicalMaterial({
-    color: palette.shell, roughness: 0.24, metalness: 0.08,
-    clearcoat: 0.9, emissive: 0x10202b, emissiveIntensity: 0.12
+    color: 0x050507, roughness: 0.25, metalness: 0.16, clearcoat: 0.85
   }),
-  edge: new THREE.LineBasicMaterial({ color: palette.edge }),
-  bezel: new THREE.MeshStandardMaterial({
-    color: palette.bezel, emissive: palette.bezelGlow,
-    emissiveIntensity: 0.55, roughness: 0.3, metalness: 0.14
-  }),
-  pupil: new THREE.MeshBasicMaterial({ color: palette.pupil }),
+  edge: new THREE.LineBasicMaterial({ color: 0x18181d }),
+  pupil: new THREE.MeshBasicMaterial({ color: 0xe0002a }),
   glint: new THREE.MeshBasicMaterial({ color: 0xffffff })
-}));
+};
 
-function createEyeBarEye(scale = 1, irisIndex = 0) {
-  const palette = eyeBarFriendlyMaterials[irisIndex % eyeBarFriendlyMaterials.length];
+function createEyeBarEye(scale = 1) {
   const root = createPursuerEye(false);
   const phaseVisual = root.userData.phaseVisual;
 
-  // Remove the pursuer's aura sprites; keep the eye's red pupil geometry.
+  // Keep the black eye shell and red pupil, remove the iris bezel and aura.
   for (const child of [...phaseVisual.children]) {
-    if (child.isSprite) {
+    if (child.isSprite || child.geometry === thiefBezelGeometry) {
       phaseVisual.remove(child);
       continue;
     }
     if (child.isLineSegments) {
-      child.material = palette.edge;
+      child.material = eyeBarFriendlyMaterials.edge;
     } else if (child.isMesh) {
-      if (child.geometry === thiefCubeGeometry) child.material = palette.shell;
-      else if (child.geometry === thiefBezelGeometry) child.material = palette.bezel;
-      else if (child.geometry === thiefPupilGeometry) child.material = palette.pupil;
-      else if (child.geometry === thiefGlintGeometry) child.material = palette.glint;
+      if (child.geometry === thiefCubeGeometry) child.material = eyeBarFriendlyMaterials.shell;
+      else if (child.geometry === thiefPupilGeometry) child.material = eyeBarFriendlyMaterials.pupil;
+      else if (child.geometry === thiefGlintGeometry) child.material = eyeBarFriendlyMaterials.glint;
     }
   }
 
