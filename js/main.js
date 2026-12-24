@@ -956,7 +956,8 @@ function addEyeBarVisitor(root, center, options = {}) {
     glanceUntil: 0,
     nextGlanceAt: 2.5 + Math.random() * 6,
     idleDirection: new THREE.Vector3(),
-    targetQuaternion: new THREE.Quaternion()
+    targetQuaternion: new THREE.Quaternion(),
+    lookDirection: new THREE.Vector3()
   };
   eyeBarVisitors.push(visitor);
   return visitor;
@@ -1063,7 +1064,7 @@ function updateEyeBar(dt) {
         visitor.center.z + Math.sin(visitor.phase + now * 0.22) * 1.1
       );
     }
-    const lookDirection = eyeBarLookTarget.clone().sub(visitor.root.position).normalize();
+    const lookDirection = visitor.lookDirection.subVectors(eyeBarLookTarget, visitor.root.position).normalize();
     if (lookDirection.lengthSq() > 0.001) {
       visitor.targetQuaternion.setFromUnitVectors(eyeBarLookForward, lookDirection);
       visitor.root.quaternion.slerp(
@@ -6606,6 +6607,7 @@ function animate() {
   updateMoviePlayback(dt);
   updateFilmThief(dt);
   updateRemoteFilmThiefEyes(dt);
+  updateEyeBar(dt);
   updateNightmareMode();
   syncMovieHudVisibility();
   updateMovieVideoOverlay();
