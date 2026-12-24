@@ -78,7 +78,7 @@ export function createBuilders(scene, camera) {
 
   function enqueue(target, place, animateTask) {
     const point = target && target.isVector3
-      ? target.clone()
+      ? target
       : new THREE.Vector3(Number(target?.x) || 0, Number(target?.y) || 0, Number(target?.z) || 0);
     const task = {
       target: point,
