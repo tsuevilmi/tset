@@ -1413,7 +1413,7 @@ function createMovieReel(movie, index, dynamic = false) {
   label.position.set(x, y - 0.47, rackWallZ + 0.92);
   scene.add(label);
   movieReelLabels.push(label);
-  movieReelRecords.set(getMovieStableKey(movie), { group: reelGroup, body: reelBody, label });
+  movieReelRecords.set(getMovieStableKey(movie), { group: reelGroup, body: reelBody, label, row, x });
 
   if (dynamic) registerInteractable(reelBody, x, z);
   return new THREE.Vector3(x, y, z);
@@ -1495,6 +1495,24 @@ function removeMovieReelFromWorld(key) {
   if (bodyIndex >= 0) movieReelMeshes.splice(bodyIndex, 1);
   const labelIndex = movieReelLabels.indexOf(record.label);
   if (labelIndex >= 0) movieReelLabels.splice(labelIndex, 1);
+
+  // Trim the shelf to its remaining reels; remove it entirely when empty.
+  const remaining = Array.from(movieReelRecords.values()).filter(item => item.row === record.row);
+  const shelf = movieShelfMeshes[record.row];
+  if (!remaining.length) {
+    if (shelf) {
+      scene.remove(shelf);
+      shelf.geometry.dispose();
+      movieShelfMeshes[record.row] = null;
+    }
+    movieRowCounts[record.row] = 0;
+  } else {
+    const xs = remaining.map(item => item.x);
+    const firstX = Math.min(...xs), lastX = Math.max(...xs);
+    movieRowStartX[record.row] = firstX;
+    movieRowCounts[record.row] = Math.round((lastX - firstX) / rackPitch) + 1;
+    updateMovieShelf(record.row, movieRowCounts[record.row], firstX, lastX);
+  }
 }
 
 async function checkCatalogUpdates() {
@@ -1875,13 +1893,12 @@ function removeArtistHallFromWorld(artist) {
   const insideHall = point => point &&
     Math.abs(point.x - hall.x) <= hall.roomHalf + 1.5 &&
     Math.abs(point.z - hall.z) <= hall.roomHalf + 1.5;
+  // Removing a room must not move the local player. The floor is continuous.
   if (insideHall(camera.position)) {
-    camera.position.set(0, 1.7, 0);
-    targetY = 1.7;
     isSitting = false;
-    isRidingWheelchair = false;
     sittingBench = null;
     sittingAnchor = null;
+    sittingSeatIndex = -1;
   }
   if (insideHall(chair.position)) {
     chair.position.copy(wheelchairHomePosition);
