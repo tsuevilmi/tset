@@ -3713,7 +3713,7 @@ function startNightmareMusic() {
   const now = context.currentTime;
   const master = context.createGain();
   master.gain.setValueAtTime(0.0001, now);
-  master.gain.exponentialRampToValueAtTime(0.38, now + 1.25);
+  master.gain.exponentialRampToValueAtTime(0.52, now + 1.0);
   master.connect(context.destination);
   nightmareMusicGain = master;
   nightmareMusicNodes = [master];
@@ -3727,13 +3727,13 @@ function startNightmareMusic() {
 
   // Detuned low notes create an audible dissonant drone, with harmonics that
   // remain audible on small phone speakers.
-  [73.42, 77.78, 110, 146.83, 220].forEach((frequency, index) => {
+  [73.42, 77.78, 110, 146.83, 220, 293.66].forEach((frequency, index) => {
     const oscillator = context.createOscillator();
     const voiceGain = context.createGain();
     oscillator.type = index < 2 ? 'sawtooth' : (index === 2 ? 'triangle' : 'sine');
     oscillator.frequency.setValueAtTime(frequency, now);
     oscillator.detune.setValueAtTime(index === 1 ? -13 : (index === 3 ? 7 : 0), now);
-    const volume = [0.085, 0.075, 0.07, 0.045, 0.025][index];
+    const volume = [0.15, 0.12, 0.10, 0.07, 0.05, 0.035][index];
     voiceGain.gain.setValueAtTime(volume, now);
     oscillator.connect(voiceGain);
     voiceGain.connect(filter);
