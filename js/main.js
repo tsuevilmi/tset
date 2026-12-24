@@ -1899,6 +1899,9 @@ function scheduleArtistHallRemoval(artist) {
   }
 
   if (hall.buildTask) builders.cancel(hall.buildTask);
+  if (hall.expansionTask) builders.cancel(hall.expansionTask);
+  hall.expansionTask = null;
+  hall.expansionState = null;
   if (hall.moveTasks) {
     for (const task of Array.from(hall.moveTasks)) builders.cancel(task);
     hall.moveTasks.clear();
@@ -2055,6 +2058,8 @@ function createHallWallSections(hx, hz, roomHalf, accentColor) {
           : new THREE.Vector3(hx + roomHalf, 0, hz);
     const section = captureSceneChildrenAsGroup(startIndex, pivot);
     section.userData.roomExpansionAxis = sideIndex < 2 ? 'x' : 'z';
+    section.userData.roomNormalAxis = sideIndex < 2 ? 'z' : 'x';
+    section.userData.roomNormalSign = sideIndex === 0 || sideIndex === 2 ? -1 : 1;
     return section;
   });
 }
@@ -2510,9 +2515,15 @@ function finishArtistHallExpansion(hall, state) {
     mapHall.d = targetSize;
   }
   if (hall.signMesh) {
-    hall.signMesh.position.set(hall.x, hall.signMesh.position.y, hall.z - hall.roomHalf - 1.55);
+    hall.signMesh.position.x = hall.x - hall.roomGroup.position.x;
+    hall.signMesh.position.z = hall.z - hall.roomGroup.position.z - hall.roomHalf - 1.55;
   }
   if (hall.hallLight) hall.hallLight.distance = targetSize * 1.65;
+  const wheelchairZone = wheelchairGalleryZones.find(zone => zone.artist === hall.artist);
+  if (wheelchairZone) {
+    wheelchairZone.halfX = Math.max(1.0, hall.roomHalf - 1.0);
+    wheelchairZone.halfZ = Math.max(1.0, hall.roomHalf - 1.0);
+  }
 
   refreshArtistHallBoundaries(hall);
   relayoutArtistHallPaintings(hall);
@@ -2521,14 +2532,9 @@ function finishArtistHallExpansion(hall, state) {
 }
 
 function expandArtistHall(hall, requestedCount) {
-  if (!hall || requestedCount <= hall.paintingLayoutCount) return true;
+  if (!hall) return false;
   const targetRoomSize = getRoomSize(requestedCount);
   const targetLayoutCount = Math.ceil(requestedCount / 8) * 8;
-  if (targetRoomSize > maxRoomSize) {
-    showCatalogReloadNotice('Для коллекции закончился резерв места вокруг комнаты');
-    return false;
-  }
-
   if (hall.expansionState) {
     hall.expansionState.requestedCount = Math.max(hall.expansionState.requestedCount, requestedCount);
     hall.expansionState.targetLayoutCount = Math.max(hall.expansionState.targetLayoutCount, targetLayoutCount);
@@ -2536,12 +2542,19 @@ function expandArtistHall(hall, requestedCount) {
     hall.paintingLayoutCount = hall.expansionState.targetLayoutCount;
     return true;
   }
+  if (requestedCount <= hall.paintingLayoutCount) return true;
+  if (targetRoomSize > maxRoomSize) {
+    showCatalogReloadNotice('Для коллекции закончился резерв места вокруг комнаты');
+    return false;
+  }
 
   const baseRoomSize = hall.roomSize;
   const wallBaseRoomSize = hall.wallBaseRoomSize || baseRoomSize;
   const state = {
     baseRoomSize,
     wallBaseRoomSize,
+    baseSectionPositions: hall.wallSections.map(section => section.position.clone()),
+    baseSignZ: hall.signMesh ? hall.signMesh.position.z : null,
     requestedCount,
     targetLayoutCount,
     targetRoomSize
@@ -2574,14 +2587,22 @@ function expandArtistHall(hall, requestedCount) {
         eased
       );
 
-      if (hall.signMesh) {
-        const baseSignZ = hall.z - baseRoomSize / 2 - 1.55;
-        const targetSignZ = hall.z - currentTarget / 2 - 1.55;
-        hall.signMesh.position.z = THREE.MathUtils.lerp(baseSignZ, targetSignZ, eased);
+      if (hall.signMesh && state.baseSignZ !== null) {
+        const targetSignZ = hall.z - hall.roomGroup.position.z - currentTarget / 2 - 1.55;
+        hall.signMesh.position.z = THREE.MathUtils.lerp(state.baseSignZ, targetSignZ, eased);
       }
 
-      for (const section of hall.wallSections) {
+      const currentHalf = THREE.MathUtils.lerp(baseRoomSize / 2, currentTarget / 2, eased);
+      for (let sectionIndex = 0; sectionIndex < hall.wallSections.length; sectionIndex++) {
+        const section = hall.wallSections[sectionIndex];
         const axis = section.userData.roomExpansionAxis || 'x';
+        const normalAxis = section.userData.roomNormalAxis || 'z';
+        const normalSign = section.userData.roomNormalSign || 1;
+        const baseSectionPosition = state.baseSectionPositions[sectionIndex];
+        if (baseSectionPosition) {
+          section.position[normalAxis] =
+            baseSectionPosition[normalAxis] + normalSign * (currentHalf - baseRoomSize / 2);
+        }
         section.traverse(object => {
           const basePosition = object.userData.basePosition;
           const baseScale = object.userData.baseScale;
