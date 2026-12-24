@@ -71,7 +71,7 @@ export function createBuilders(scene, camera) {
 
     elapsed += Math.min(dt, 0.1);
     const approachDuration = 1.7;
-    const workDuration = 2.6;
+    const workDuration = 4.2;
     const leaveDuration = 1.2;
     const total = approachDuration + workDuration + leaveDuration;
     const target = active.target;
