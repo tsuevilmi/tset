@@ -17,13 +17,17 @@ const isMobile = (() => {
   const small = window.innerWidth < 900;
   return /Mobi|Android|iPhone|iPad|iPod/i.test(ua) || (touch && small);
 })();
-// Detect weaker devices before renderer/lights are created. Some browsers do not
-// expose hardwareConcurrency/deviceMemory, so unknown values are treated as normal.
-const isLowPowerDevice = (() => {
-  const cores = Number(navigator.hardwareConcurrency || 0);
-  const memory = Number(navigator.deviceMemory || 0);
-  return isMobile || (cores > 0 && cores <= 4) || (memory > 0 && memory <= 4);
-})();
+// A phone is not automatically a low-power device. Keep a high-quality render
+// path on modern phones and reserve the conservative path for genuinely weak hardware.
+const deviceCores = Number(navigator.hardwareConcurrency || 0);
+const deviceMemory = Number(navigator.deviceMemory || 0);
+const isLowPowerDevice =
+  (deviceCores > 0 && deviceCores <= 4) ||
+  (deviceMemory > 0 && deviceMemory <= 3);
+const MAX_RENDER_PIXEL_RATIO = isMobile
+  ? (isLowPowerDevice ? 1.25 : 1.6)
+  : (isLowPowerDevice ? 1.25 : 1.5);
+const MIN_MOBILE_PIXEL_RATIO = Math.min(MAX_RENDER_PIXEL_RATIO, 1.2);
 if (isMobile) document.body.classList.add('mobile');
 
 // Mobile browsers allow true immersive mode only after a user gesture.
@@ -167,12 +171,14 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 200)
 camera.position.set(0, 1.7, 4);
 scene.add(camera); // Нужна в сцене, чтобы видимая плёнка в руках следовала за камерой.
 
-const renderer = new THREE.WebGLRenderer({ 
-  antialias: !isLowPowerDevice,
+const renderer = new THREE.WebGLRenderer({
+  // MSAA removes jagged edges without forcing the canvas down to 1× resolution.
+  antialias: true,
   powerPreference: 'high-performance'
 });
-// Ограничение плотности пикселей снижает нагрузку на GPU на Retina/мобильных экранах.
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, isLowPowerDevice ? 1 : 1.5));
+// Keep mobile rendering sharp while avoiding the full native 3×/4× Retina cost.
+let currentRenderPixelRatio = Math.min(devicePixelRatio || 1, MAX_RENDER_PIXEL_RATIO);
+renderer.setPixelRatio(currentRenderPixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = !isLowPowerDevice;
@@ -180,6 +186,39 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 document.getElementById('game').appendChild(renderer.domElement);
+
+function setRenderPixelRatio(nextRatio) {
+  const minimum = isMobile ? MIN_MOBILE_PIXEL_RATIO : MAX_RENDER_PIXEL_RATIO;
+  const next = THREE.MathUtils.clamp(nextRatio, minimum, MAX_RENDER_PIXEL_RATIO);
+  if (Math.abs(next - currentRenderPixelRatio) < 0.035) return;
+  currentRenderPixelRatio = next;
+  renderer.setPixelRatio(currentRenderPixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+}
+
+// On phones, adapt only the internal render resolution under sustained GPU load.
+// Shadows and material quality stay enabled, so the scene does not suddenly look flat.
+let renderQualityElapsed = 0;
+let renderQualityFrameCount = 0;
+let renderQualityDeltaSum = 0;
+function updateMobileRenderQuality(dt) {
+  if (!isMobile || document.hidden) return;
+  renderQualityElapsed += dt;
+  renderQualityFrameCount++;
+  renderQualityDeltaSum += dt;
+  if (renderQualityElapsed < 3) return;
+
+  const averageFrameTime = renderQualityDeltaSum / Math.max(1, renderQualityFrameCount);
+  if (averageFrameTime > 1 / 42 && currentRenderPixelRatio > MIN_MOBILE_PIXEL_RATIO) {
+    setRenderPixelRatio(currentRenderPixelRatio - 0.1);
+  } else if (averageFrameTime < 1 / 56 && currentRenderPixelRatio < Math.min(devicePixelRatio || 1, MAX_RENDER_PIXEL_RATIO)) {
+    setRenderPixelRatio(currentRenderPixelRatio + 0.05);
+  }
+
+  renderQualityElapsed = 0;
+  renderQualityFrameCount = 0;
+  renderQualityDeltaSum = 0;
+}
 
 const ambient = new THREE.AmbientLight(0xffffff, 0.52);
 scene.add(ambient);
@@ -191,7 +230,9 @@ const dirLight = new THREE.DirectionalLight(0xfff8ed, 0.58);
 dirLight.position.set(10, 20, 5);
 dirLight.castShadow = !isLowPowerDevice;
 if (!isLowPowerDevice) {
-  dirLight.shadow.mapSize.set(768, 768);
+  // Mobile keeps real-time shadows at a smaller map size; desktop keeps the sharper map.
+  const shadowResolution = isMobile ? 512 : 768;
+  dirLight.shadow.mapSize.set(shadowResolution, shadowResolution);
   dirLight.shadow.camera.left = -50;
   dirLight.shadow.camera.right = 50;
   dirLight.shadow.camera.top = 50;
@@ -4446,6 +4487,7 @@ let interactionCheckAccumulator = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.1);
+  updateMobileRenderQuality(dt);
   if (gameStarted && !modal.classList.contains('show')) {
     updateWheelchairAI(dt);
     updateMovement(dt);
