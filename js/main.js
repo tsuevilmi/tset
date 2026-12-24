@@ -6,6 +6,7 @@ import { createBuilders } from './builders.js';
 import { installCheats } from './cheats.js';
 
 const loadingEl = document.getElementById('loading');
+const nightmareTimerElement = document.getElementById('nightmareTimer');
 const { GALLERY, paintings, MOVIES } = await loadGalleryData();
 
 /* =========================================================
@@ -3524,7 +3525,12 @@ let nightmareRadioWasPlaying = false;
 let nightmareRadioSavedVolume = 0;
 let nightmareRedOverlay = null;
 let nightmareMazePhase = 0;
+let nightmareMazeNextShiftAt = 0;
+let nightmareStartedAt = 0;
+let nightmareTimerLastSecond = -1;
+let nightmareTimerHideTimer = null;
 const nightmareMazeMeshes = [];
+const nightmareMazeSegments = [];
 const nightmareMazeColliders = [];
 const nightmareMazeMapWalls = [];
 const nightmareMazeMaterial = new THREE.MeshStandardMaterial({
@@ -3615,8 +3621,10 @@ function removeNightmareMaze() {
   }
   nightmareMazeMeshes.forEach(mesh => scene.remove(mesh));
   nightmareMazeMeshes.length = 0;
+  nightmareMazeSegments.length = 0;
   nightmareMazeColliders.length = 0;
   nightmareMazeMapWalls.length = 0;
+  nightmareMazeNextShiftAt = 0;
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
@@ -3683,14 +3691,79 @@ function regenerateNightmareMaze() {
       mesh.receiveShadow = false;
       scene.add(mesh);
       nightmareMazeMeshes.push(mesh);
-      nightmareMazeColliders.push(addCollider(x, z, wallWidth, wallDepth, 2.85));
+      const collider = addCollider(x, z, wallWidth, wallDepth, 2.85);
+      nightmareMazeColliders.push(collider);
       const mapWall = { x, z, w: wallWidth, d: wallDepth };
       mapWalls.push(mapWall);
       nightmareMazeMapWalls.push(mapWall);
+      nightmareMazeSegments.push({
+        mesh, collider, mapWall, x, z, horizontal, tileSize,
+        baseLength: length, wallThickness,
+        currentWidth: wallWidth, currentDepth: wallDepth,
+        fromWidth: wallWidth, fromDepth: wallDepth,
+        targetWidth: wallWidth, targetDepth: wallDepth,
+        transitionStart: 0, transitionDuration: 2400
+      });
     }
   }
+  nightmareMazeNextShiftAt = performance.now() + 7600;
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
+
+function scheduleNightmareMazeChange(now) {
+  if (!nightmareMazeSegments.length) {
+    nightmareMazeNextShiftAt = now + 7600;
+    return;
+  }
+
+  nightmareMazePhase += 1;
+  const safeSegments = [];
+  for (let index = 0; index < nightmareMazeSegments.length; index++) {
+    const segment = nightmareMazeSegments[index];
+    const playerDistance = Math.hypot(segment.x - camera.position.x, segment.z - camera.position.z);
+    const eyeDistance = filmThiefEye.visible
+      ? Math.hypot(segment.x - filmThiefEye.position.x, segment.z - filmThiefEye.position.z)
+      : Infinity;
+    // Do not open or close a barrier right beside either character.
+    if (playerDistance < 3.8 || eyeDistance < 2.8) continue;
+
+    const value = Math.sin(
+      (index + 1) * 127.1 + (nightmareMazePhase + 1) * 311.7 + 53.9
+    ) * 43758.5453;
+    safeSegments.push({ segment, index, rank: value - Math.floor(value) });
+  }
+
+  // Move a small set of openings around the building. The other walls stay
+  // intact, so the maze remains dense instead of turning into a field of gaps.
+  safeSegments.sort((a, b) => a.rank - b.rank);
+  const openingCount = Math.min(
+    safeSegments.length,
+    Math.max(1, Math.round(safeSegments.length * 0.11))
+  );
+  const openings = new Set(safeSegments.slice(0, openingCount).map(item => item.segment));
+
+  safeSegments.forEach(({ segment, index }) => {
+    const lengthScale = openings.has(segment) ? 0.16 : 1;
+    const nextWidth = segment.horizontal
+      ? segment.baseLength * lengthScale
+      : segment.wallThickness;
+    const nextDepth = segment.horizontal
+      ? segment.wallThickness
+      : segment.baseLength * lengthScale;
+    if (Math.abs(nextWidth - segment.currentWidth) < 0.06 &&
+        Math.abs(nextDepth - segment.currentDepth) < 0.06) return;
+
+    segment.fromWidth = segment.currentWidth;
+    segment.fromDepth = segment.currentDepth;
+    segment.targetWidth = nextWidth;
+    segment.targetDepth = nextDepth;
+    // Stagger the start slightly to avoid a single synchronized visual snap.
+    segment.transitionStart = now + (index % 9) * 55;
+  });
+
+  nightmareMazeNextShiftAt = now + 8200;
+}
+
 function ensureNightmareAudioContext() {
   const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextCtor) return null;
@@ -3803,9 +3876,60 @@ function resumeGalleryRadioAfterNightmare() {
   }
 }
 
+function formatNightmareElapsed(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = value => String(value).padStart(2, '0');
+  return hours > 0 ? `${pad(hours)}:${pad(minutes)}:${pad(secs)}` : `${pad(minutes)}:${pad(secs)}`;
+}
+
+function updateNightmareTimer(now = performance.now()) {
+  if (!nightmareStartedAt || !nightmareTimerElement) return;
+  const seconds = Math.floor((now - nightmareStartedAt) / 1000);
+  if (seconds === nightmareTimerLastSecond) return;
+  nightmareTimerLastSecond = seconds;
+  nightmareTimerElement.textContent = `ГЛАЗ · ${formatNightmareElapsed(seconds)}`;
+  nightmareTimerElement.classList.add('show');
+}
+
+function startNightmareTimer() {
+  if (nightmareTimerHideTimer) {
+    window.clearTimeout(nightmareTimerHideTimer);
+    nightmareTimerHideTimer = null;
+  }
+  nightmareStartedAt = performance.now();
+  nightmareTimerLastSecond = -1;
+  if (nightmareTimerElement) {
+    nightmareTimerElement.classList.remove('finished');
+    nightmareTimerElement.classList.add('show');
+  }
+  updateNightmareTimer(nightmareStartedAt);
+}
+
+function finishNightmareTimer() {
+  if (!nightmareStartedAt) return;
+  const elapsed = Math.floor((performance.now() - nightmareStartedAt) / 1000);
+  if (nightmareTimerElement) {
+    nightmareTimerElement.textContent = `ВРЕМЯ · ${formatNightmareElapsed(elapsed)}`;
+    nightmareTimerElement.classList.add('show', 'finished');
+  }
+  nightmareStartedAt = 0;
+  nightmareTimerLastSecond = -1;
+  if (nightmareTimerHideTimer) window.clearTimeout(nightmareTimerHideTimer);
+  nightmareTimerHideTimer = window.setTimeout(() => {
+    if (!nightmareModeActive && nightmareTimerElement) {
+      nightmareTimerElement.classList.remove('show', 'finished');
+    }
+    nightmareTimerHideTimer = null;
+  }, 4200);
+}
+
 function startNightmareMode() {
   if (nightmareModeActive) return;
   nightmareModeActive = true;
+  startNightmareTimer();
   pauseGalleryRadioForNightmare();
   if (!nightmareRedOverlay) {
     nightmareRedOverlay = document.createElement('div');
@@ -3822,6 +3946,7 @@ function startNightmareMode() {
 function stopNightmareMode() {
   if (!nightmareModeActive) return;
   nightmareModeActive = false;
+  finishNightmareTimer();
   renderer.domElement.style.filter = '';
   nightmareRedOverlay?.classList.remove('active');
   stopNightmareMusic();
@@ -3835,10 +3960,47 @@ function updateNightmareMode() {
   const now = performance.now();
   const pulse = 0.40 + (Math.sin(now * 0.0026) + 1) * 0.025;
   renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
-  for (const mesh of nightmareMazeMeshes) {
-    if (mesh.userData.nightmareMazeFade >= 1) continue;
-    mesh.userData.nightmareMazeFade = Math.min(1, mesh.userData.nightmareMazeFade + 0.12);
-    mesh.scale.y = 2.85 * (0.08 + 0.92 * mesh.userData.nightmareMazeFade);
+  updateNightmareTimer(now);
+
+  // The maze is reconfigured in-place: no scene-wide removal/rebuild and no
+  // per-cycle geometry allocation. A few gates glide open/closed over 2.4 sec.
+  if (nightmareMazeNextShiftAt && now >= nightmareMazeNextShiftAt) {
+    scheduleNightmareMazeChange(now);
+  }
+
+  for (const segment of nightmareMazeSegments) {
+    const mesh = segment.mesh;
+    if (mesh.userData.nightmareMazeFade < 1) {
+      mesh.userData.nightmareMazeFade = Math.min(1, mesh.userData.nightmareMazeFade + 0.12);
+      mesh.scale.y = 2.85 * (0.08 + 0.92 * mesh.userData.nightmareMazeFade);
+    }
+
+    if (!segment.transitionStart || now < segment.transitionStart) continue;
+    const progress = THREE.MathUtils.clamp(
+      (now - segment.transitionStart) / segment.transitionDuration,
+      0, 1
+    );
+    const eased = progress * progress * (3 - 2 * progress);
+    const width = segment.fromWidth + (segment.targetWidth - segment.fromWidth) * eased;
+    const depth = segment.fromDepth + (segment.targetDepth - segment.fromDepth) * eased;
+    segment.currentWidth = width;
+    segment.currentDepth = depth;
+    mesh.scale.x = width;
+    mesh.scale.z = depth;
+
+    // Keep player collision and minimap geometry synchronized with the visible wall.
+    segment.collider.minX = segment.x - width / 2;
+    segment.collider.maxX = segment.x + width / 2;
+    segment.collider.minZ = segment.z - depth / 2;
+    segment.collider.maxZ = segment.z + depth / 2;
+    segment.mapWall.w = width;
+    segment.mapWall.d = depth;
+
+    if (progress >= 1) {
+      segment.currentWidth = segment.targetWidth;
+      segment.currentDepth = segment.targetDepth;
+      segment.transitionStart = 0;
+    }
   }
   setRemoteNightmareFaces();
 }
