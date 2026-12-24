@@ -4208,6 +4208,8 @@ function startFilmThief(reason) {
     lastPlayerSample: camera.position.clone(),
     lastPlayerSampleAt: performance.now(),
     playerNoiseUntil: 0,
+    playerMovementUntil: 0,
+    lastHeardEstimateAt: 0,
     reinforcementsCalled: false
   };
   startNightmareMode();
@@ -4504,7 +4506,7 @@ function updateFilmThiefSight(target, now) {
     target.x - filmThiefEye.position.x,
     target.z - filmThiefEye.position.z
   );
-  const canSee = distance <= 52 && filmThiefHasClearPathTo(target, 0.52);
+  const canSee = distance <= 52 && filmThiefHasClearPathTo(target, 0.8);
 
   if (!filmThiefState.lastPlayerSample) {
     filmThiefState.lastPlayerSample = target.clone();
@@ -4521,7 +4523,8 @@ function updateFilmThiefSight(target, now) {
   }
 
   const isMakingNoise = now < (filmThiefState.playerNoiseUntil || 0);
-  const hearingRange = isMakingNoise ? 96 : (playerMoving ? 68 : 34);
+  const isMovingRecently = playerMoving || now < (filmThiefState.playerMovementUntil || 0);
+  const hearingRange = isMakingNoise ? 96 : (isMovingRecently ? 68 : 34);
   const canHear = distance <= hearingRange;
 
   if (canSee) {
@@ -4547,7 +4550,8 @@ function updateFilmThiefSight(target, now) {
 
   // Running can be heard from far away. The eye follows an approximate sound
   // position, not the exact player coordinates, until it sees the player again.
-  if (canHear && filmThiefState.mode === 'searching') {
+  if (canHear && filmThiefState.mode === 'searching' &&
+      now - (filmThiefState.lastHeardEstimateAt || 0) >= 1100) {
     const noise = isMakingNoise ? 5.5 : (playerMoving ? 8 : 10);
     const drift = now * 0.00073 + (filmThiefState.reason === 'deleted' ? 1.8 : 0.4);
     const estimate = new THREE.Vector3(
@@ -4561,6 +4565,7 @@ function updateFilmThiefSight(target, now) {
       filmThiefState.pathRefreshAt = 0;
     }
     filmThiefState.lastHeardAt = now;
+    filmThiefState.lastHeardEstimateAt = now;
   }
 }
 
@@ -5673,8 +5678,9 @@ function updateMovement(dt) {
   const isMoving = Math.hypot(inputX, inputZ) > 0.05 || Math.abs(inputY) > 0.05;
   const canRun = updateNightmareStamina(dt, isMoving, isRunning);
   if (nightmareModeActive && filmThiefState && filmThiefState.mode !== 'vanishing' && isMoving) {
-    const noiseDuration = isRunning && canRun ? 2600 : 1250;
-    filmThiefState.playerNoiseUntil = performance.now() + noiseDuration;
+    const now = performance.now();
+    filmThiefState.playerMovementUntil = now + 950;
+    if (isRunning && canRun) filmThiefState.playerNoiseUntil = now + 2600;
   }
   const runMultiplier = isRunning && (!nightmareModeActive || canRun) ? 2.0 : 1.0;
   
