@@ -3778,7 +3778,7 @@ function regenerateNightmareMaze() {
     stack.push({ x: next.x, z: next.z });
   }
   // Random loops prevent layouts from becoming a single long dead-end chain.
-  for ((let z = 0; z < rows; z++)) {
+  for (let z = 0; z < rows; z++) {
     for (let x = 0; x < columns; x++) {
       const cell = cells[indexOf(x, z)];
       if (x + 1 < columns && !cell.links[1] && random() < 0.13) {
