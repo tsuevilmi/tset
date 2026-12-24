@@ -4134,7 +4134,8 @@ async function loadProjectionItem(index) {
         playback.videoCanvas = null;
         playback.videoCtx = null;
         screenMaterial.map = texture;
-        screenMaterial.color.set(0xffffff);
+        // Mobile displays were previously dim; preserve a mild brightness lift without a DOM overlay.
+        screenMaterial.color.setRGB(1.22, 1.22, 1.22);
         screenMaterial.needsUpdate = true;
       } else {
         const maxTextureEdge = 1920;
