@@ -3742,12 +3742,12 @@ function updateRemoteFilmThiefEyes(dt) {
       const progress = THREE.MathUtils.clamp(remote.elapsed / 1.15, 0, 1);
       if (progress >= 1) {
         eye.visible = false;
-        continue;
+      } else {
+        eye.rotation.z += dt * (10 + progress * 18);
+        eye.rotation.x += dt * 5;
+        eye.scale.setScalar(Math.pow(1 - progress, 1.5));
+        eye.position.y += dt * (1.2 + progress * 2.8);
       }
-      eye.rotation.z += dt * (10 + progress * 18);
-      eye.rotation.x += dt * 5;
-      eye.scale.setScalar(Math.pow(1 - progress, 1.5));
-      eye.position.y += dt * (1.2 + progress * 2.8);
     } else {
       eye.rotation.z = Math.sin(performance.now() * 0.004 + id.length) * 0.08;
       eye.scale.setScalar(0.96 + Math.sin(performance.now() * 0.006) * 0.035);
