@@ -2,6 +2,7 @@
 export function createMinimap({
   canvas, buildingWidth, buildingDepth, buildingCenterX,
   halls, walls, columns, benches, camera, getYaw, isInsideSecretRoom,
+  isInsideEyeBar = () => false,
   getRemotePlayers = () => new Map(), getLocalPlayerColor = () => '#c4473e',
   getFilmThiefMarkers = () => []
 }) {
@@ -70,7 +71,7 @@ export function createMinimap({
     // Игроки отмечаются простыми цветными кругами. Любой игрок в потайной
     // комнате полностью скрыт от карты — как локальный, так и удалённый.
     const drawPlayerDot = (x, z, color, radius = 3.6) => {
-      if (isInsideSecretRoom(x, z)) return;
+      if (isInsideSecretRoom(x, z) || isInsideEyeBar(x, z)) return;
       const px = cx + x * scale;
       const py = cy + z * scale;
       ctx.beginPath();
@@ -87,7 +88,8 @@ export function createMinimap({
       if (position) drawPlayerDot(position.x, position.z, avatar.color, 3.2);
     }
     // The local player is a navigation arrow, pointing along the camera heading.
-    if (!isInsideSecretRoom(camera.position.x, camera.position.z)) {
+    if (!isInsideSecretRoom(camera.position.x, camera.position.z) &&
+        !isInsideEyeBar(camera.position.x, camera.position.z)) {
       const px = cx + camera.position.x * scale;
       const py = cy + camera.position.z * scale;
       const color = getLocalPlayerColor();
@@ -111,7 +113,7 @@ export function createMinimap({
     // A red eye marker reveals active pursuers to every player on the minimap.
     for (const marker of getFilmThiefMarkers() || []) {
       if (!marker || !Number.isFinite(marker.x) || !Number.isFinite(marker.z)) continue;
-      if (isInsideSecretRoom(marker.x, marker.z)) continue;
+      if (isInsideSecretRoom(marker.x, marker.z) || isInsideEyeBar(marker.x, marker.z)) continue;
       const px = cx + marker.x * scale;
       const py = cy + marker.z * scale;
       ctx.save();
