@@ -237,21 +237,14 @@
   #movieVideoSource.projected-video {
     opacity:1; visibility:visible; pointer-events:none;
   }
-  /* On phones use the browser's native inline-video compositor. A CSS 3D
-     homography over WebGL is unreliable on iOS and some Android GPUs. */
+  /* Map native mobile video over the exact projected cinema screen quadrilateral. */
   body.mobile #movieVideoSource.projected-video {
-    position:fixed !important;
-    left:50% !important; top:43% !important; right:auto !important; bottom:auto !important;
-    width:auto !important; height:auto !important;
-    max-width:92vw !important; max-height:43dvh !important;
-    object-fit:contain !important;
-    transform:translate(-50%, -50%) !important;
-    opacity:1 !important; visibility:visible !important;
-    z-index:25 !important;
-    background:#050609;
-    border:2px solid rgba(190,157,105,.9);
-    border-radius:4px;
-    box-shadow:0 12px 36px rgba(0,0,0,.5);
+    position:fixed;
+    max-width:none;
+    max-height:none;
+    object-fit:fill;
+    transform-origin:0 0;
+    filter:brightness(1.28) contrast(1.06);
   }
   #movieLookMode.active { color:#171717; background:#e4c28b; border-color:#fff1d2; }
   /* Video stays in the viewport at a tiny size when not projected, so mobile Safari keeps decoding. */
