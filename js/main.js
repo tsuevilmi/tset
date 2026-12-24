@@ -127,7 +127,7 @@ function startGalleryRadio() {
 }
 
 function updateGalleryRadio(dt) {
-  if (!galleryRadioStarted) return;
+  if (!galleryRadioStarted || nightmareModeActive) return;
 
   const x = camera.position.x;
   const z = camera.position.z;
@@ -3520,6 +3520,9 @@ let filmReturnNoticeTimer = null;
 let projectorRejectTimer = null;
 let projectorRejectTexture = null;
 let nightmareModeActive = false;
+let nightmareRadioWasPlaying = false;
+let nightmareRadioSavedVolume = 0;
+let nightmareRedOverlay = null;
 let nightmareMazePhase = 0;
 let nightmareMazeNextAt = 0;
 const nightmareMazeMeshes = [];
@@ -3623,26 +3626,55 @@ function removeNightmareMaze() {
 function regenerateNightmareMaze() {
   removeNightmareMaze();
   nightmareMazePhase = (nightmareMazePhase + 1) % 4;
-  const patterns = [
-    [[-0.22, -0.16, 'x'], [0.20, -0.02, 'z'], [-0.02, 0.23, 'x']],
-    [[0.18, -0.22, 'z'], [-0.20, 0.02, 'x'], [0.06, 0.22, 'z']],
-    [[-0.20, 0.18, 'x'], [0.22, 0.16, 'z'], [0.00, -0.23, 'x']],
-    [[0.20, 0.20, 'z'], [-0.22, -0.12, 'x'], [-0.05, 0.02, 'z']]
-  ];
-  mapHalls.forEach((room, roomIndex) => {
-    const pattern = patterns[(nightmareMazePhase + roomIndex) % patterns.length];
-    for (const [offsetX, offsetZ, axis] of pattern) {
-      const horizontal = axis === 'x';
-      const wallWidth = horizontal ? Math.max(1.35, Math.min(2.7, room.w * 0.38)) : 0.16;
-      const wallDepth = horizontal ? 0.16 : Math.max(1.35, Math.min(2.7, room.d * 0.38));
-      const x = room.x + offsetX * room.w;
-      const z = room.z + offsetZ * room.d;
-      // Never create a wall inside the local player or the pursuer.
-      const overlapsPoint = (px, pz, radius) =>
-        Math.abs(px - x) < wallWidth / 2 + radius &&
-        Math.abs(pz - z) < wallDepth / 2 + radius;
-      if (overlapsPoint(camera.position.x, camera.position.z, 0.9) ||
-          (filmThiefEye.visible && overlapsPoint(filmThiefEye.position.x, filmThiefEye.position.z, 0.75))) continue;
+
+  // Lay out moving barriers over the entire walkable building footprint,
+  // not just inside artist-room rectangles.
+  const bounds = WHEELCHAIR_GRID_BOUNDS;
+  const tileSize = Math.max(7.2, Math.min(9.4, CELL_SIZE * 0.31));
+  const columns = Math.max(1, Math.floor((bounds.maxX - bounds.minX) / tileSize));
+  const rows = Math.max(1, Math.floor((bounds.maxZ - bounds.minZ) / tileSize));
+  const randomAt = (column, row, salt = 0) => {
+    const value = Math.sin(
+      (column + 1) * 127.1 + (row + 1) * 311.7 +
+      (nightmareMazePhase + 1) * 74.7 + salt * 53.9
+    ) * 43758.5453;
+    return value - Math.floor(value);
+  };
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      // Leave irregular openings between barriers so this is a maze, not a sealed grid.
+      if (randomAt(column, row, 0) < 0.43) continue;
+
+      const x = bounds.minX + (column + 0.5) * tileSize;
+      const z = bounds.minZ + (row + 0.5) * tileSize;
+      const horizontal = randomAt(column, row, 1) > 0.5;
+      const length = tileSize * (0.48 + randomAt(column, row, 2) * 0.16);
+      const wallWidth = horizontal ? length : 0.20;
+      const wallDepth = horizontal ? 0.20 : length;
+      const overlapsWall = (px, pz, radius) => {
+        const nearestX = THREE.MathUtils.clamp(px, x - wallWidth / 2, x + wallWidth / 2);
+        const nearestZ = THREE.MathUtils.clamp(pz, z - wallDepth / 2, z + wallDepth / 2);
+        return Math.hypot(px - nearestX, pz - nearestZ) < radius;
+      };
+
+      // Keep a little breathing room around the owner and the pursuer.
+      if (overlapsWall(camera.position.x, camera.position.z, 2.4) ||
+          (filmThiefEye.visible && overlapsWall(filmThiefEye.position.x, filmThiefEye.position.z, 1.8))) continue;
+
+      // Skip existing architecture, paintings and previously placed maze pieces.
+      let blocked = false;
+      const sampleCount = Math.max(4, Math.ceil(length / 0.45));
+      for (let sample = 0; sample <= sampleCount; sample++) {
+        const t = sample / sampleCount - 0.5;
+        const sampleX = x + (horizontal ? t * length : 0);
+        const sampleZ = z + (horizontal ? 0 : t * length);
+        if (checkCollision(sampleX, sampleZ, 1.42, 0.16)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
 
       const geometry = new THREE.BoxGeometry(wallWidth, 2.85, wallDepth);
       const mesh = new THREE.Mesh(geometry, nightmareMazeMaterial);
@@ -3658,10 +3690,9 @@ function regenerateNightmareMaze() {
       mapWalls.push(mapWall);
       nightmareMazeMapWalls.push(mapWall);
     }
-  });
+  }
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
-
 function ensureNightmareAudioContext() {
   const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextCtor) return null;
@@ -3678,28 +3709,32 @@ function ensureNightmareAudioContext() {
 function startNightmareMusic() {
   const context = ensureNightmareAudioContext();
   if (!context || nightmareMusicGain) return;
-  context.resume().catch(() => {});
+  context.resume().catch(error => console.info('Не удалось запустить кошмарную музыку:', error));
   const now = context.currentTime;
   const master = context.createGain();
   master.gain.setValueAtTime(0.0001, now);
-  master.gain.exponentialRampToValueAtTime(0.14, now + 1.8);
+  master.gain.exponentialRampToValueAtTime(0.38, now + 1.25);
   master.connect(context.destination);
   nightmareMusicGain = master;
   nightmareMusicNodes = [master];
 
   const filter = context.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(320, now);
-  filter.Q.setValueAtTime(0.8, now);
+  filter.frequency.setValueAtTime(620, now);
+  filter.Q.setValueAtTime(2.2, now);
   filter.connect(master);
   nightmareMusicNodes.push(filter);
 
-  [43.65, 46.25, 65.4, 87.3].forEach((frequency, index) => {
+  // Detuned low notes create an audible dissonant drone, with harmonics that
+  // remain audible on small phone speakers.
+  [73.42, 77.78, 110, 146.83, 220].forEach((frequency, index) => {
     const oscillator = context.createOscillator();
     const voiceGain = context.createGain();
-    oscillator.type = index === 2 ? 'triangle' : 'sine';
+    oscillator.type = index < 2 ? 'sawtooth' : (index === 2 ? 'triangle' : 'sine');
     oscillator.frequency.setValueAtTime(frequency, now);
-    voiceGain.gain.setValueAtTime(index === 3 ? 0.025 : 0.085, now);
+    oscillator.detune.setValueAtTime(index === 1 ? -13 : (index === 3 ? 7 : 0), now);
+    const volume = [0.085, 0.075, 0.07, 0.045, 0.025][index];
+    voiceGain.gain.setValueAtTime(volume, now);
     oscillator.connect(voiceGain);
     voiceGain.connect(filter);
     oscillator.start(now);
@@ -3709,8 +3744,8 @@ function startNightmareMusic() {
   const pulse = context.createOscillator();
   const pulseGain = context.createGain();
   pulse.type = 'sine';
-  pulse.frequency.setValueAtTime(0.16, now);
-  pulseGain.gain.setValueAtTime(80, now);
+  pulse.frequency.setValueAtTime(0.19, now);
+  pulseGain.gain.setValueAtTime(170, now);
   pulse.connect(pulseGain);
   pulseGain.connect(filter.frequency);
   pulse.start(now);
@@ -3746,10 +3781,41 @@ function setRemoteNightmareFaces() {
   }
 }
 
+function pauseGalleryRadioForNightmare() {
+  nightmareRadioWasPlaying = galleryRadioStarted && !galleryRadio.paused;
+  nightmareRadioSavedVolume = Number.isFinite(galleryRadio.volume)
+    ? galleryRadio.volume
+    : galleryRadioCurrentVolume;
+  if (nightmareRadioWasPlaying) galleryRadio.pause();
+}
+
+function resumeGalleryRadioAfterNightmare() {
+  const shouldResume = nightmareRadioWasPlaying;
+  nightmareRadioWasPlaying = false;
+  if (!shouldResume) return;
+
+  galleryRadioCurrentVolume = Math.max(0, Math.min(RADIO_MAX_VOLUME, nightmareRadioSavedVolume));
+  galleryRadio.volume = galleryRadioCurrentVolume;
+  const playAttempt = galleryRadio.play();
+  if (playAttempt && typeof playAttempt.catch === 'function') {
+    playAttempt.catch(error => {
+      galleryRadioStarted = false;
+      console.warn('Не удалось возобновить фоновое радио после кошмара:', error);
+    });
+  }
+}
+
 function startNightmareMode() {
   if (nightmareModeActive) return;
   nightmareModeActive = true;
-  renderer.domElement.style.filter = 'sepia(.78) saturate(2.4) hue-rotate(305deg) brightness(.72) contrast(1.18)';
+  pauseGalleryRadioForNightmare();
+  if (!nightmareRedOverlay) {
+    nightmareRedOverlay = document.createElement('div');
+    nightmareRedOverlay.className = 'nightmare-red-overlay';
+    document.getElementById('game').appendChild(nightmareRedOverlay);
+  }
+  nightmareRedOverlay.classList.add('active');
+  renderer.domElement.style.filter = 'brightness(.68) contrast(1.18) saturate(1.12)';
   startNightmareMusic();
   regenerateNightmareMaze();
   nightmareMazeNextAt = performance.now() + 4200;
@@ -3760,8 +3826,10 @@ function stopNightmareMode() {
   if (!nightmareModeActive) return;
   nightmareModeActive = false;
   renderer.domElement.style.filter = '';
+  nightmareRedOverlay?.classList.remove('active');
   stopNightmareMusic();
   removeNightmareMaze();
+  resumeGalleryRadioAfterNightmare();
   setRemoteNightmareFaces();
 }
 
@@ -3772,8 +3840,8 @@ function updateNightmareMode() {
     regenerateNightmareMaze();
     nightmareMazeNextAt = now + 4200;
   }
-  const pulse = 0.70 + (Math.sin(now * 0.0026) + 1) * 0.035;
-  renderer.domElement.style.filter = `sepia(.78) saturate(2.4) hue-rotate(305deg) brightness(${pulse.toFixed(3)}) contrast(1.18)`;
+  const pulse = 0.66 + (Math.sin(now * 0.0026) + 1) * 0.025;
+  renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
   for (const mesh of nightmareMazeMeshes) {
     if (mesh.userData.nightmareMazeFade >= 1) continue;
     mesh.userData.nightmareMazeFade = Math.min(1, mesh.userData.nightmareMazeFade + 0.12);
