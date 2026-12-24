@@ -3363,76 +3363,11 @@ function parkMovieVideoElement() {
 }
 
 function updateMovieVideoOverlay() {
-  if (!isMobile || !isProjecting || !moviePlayback || moviePlayback.type !== 'video' ||
-      !moviePlayback.video || moviePlayback.video.videoWidth <= 0 ||
-      !isLocalPlayerInsideCinema(0)) {
-    if (projectionVideoElement?.classList.contains('projected-video')) parkMovieVideoElement();
-    return;
-  }
-
-  const video = moviePlayback.video;
-  const screenWidth = cinemaScreen.geometry?.parameters?.width;
-  const screenHeight = cinemaScreen.geometry?.parameters?.height;
-  if (!(screenWidth > 0 && screenHeight > 0)) {
+  // Mobile playback is a WebGL VideoTexture on cinemaScreen, exactly like the PC screen.
+  if (projectionVideoElement?.classList.contains('projected-video')) {
     parkMovieVideoElement();
-    return;
   }
-
-  camera.updateMatrixWorld(true);
-  cinemaScreen.updateMatrixWorld(true);
-  const halfW = screenWidth / 2;
-  const halfH = screenHeight / 2;
-  const localCorners = [
-    new THREE.Vector3(-halfW, halfH, 0),
-    new THREE.Vector3(halfW, halfH, 0),
-    new THREE.Vector3(halfW, -halfH, 0),
-    new THREE.Vector3(-halfW, -halfH, 0)
-  ];
-  const viewportWidth = Math.max(1, window.innerWidth);
-  const viewportHeight = Math.max(1, window.innerHeight);
-  const quad = [];
-  for (const localCorner of localCorners) {
-    const point = localCorner.applyMatrix4(cinemaScreen.matrixWorld).project(camera);
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) ||
-        !Number.isFinite(point.z) || point.z < -1 || point.z > 1) {
-      parkMovieVideoElement();
-      return;
-    }
-    quad.push([(point.x + 1) * viewportWidth / 2, (1 - point.y) * viewportHeight / 2]);
-  }
-
-  const sourceWidth = video.videoWidth;
-  const sourceHeight = video.videoHeight;
-  const transform = solveProjectiveTransform(sourceWidth, sourceHeight, quad);
-  if (!transform || transform.some(value => !Number.isFinite(value))) {
-    parkMovieVideoElement();
-    return;
-  }
-
-  const [a, b, c, d, e, f, g, h] = transform;
-  const cssMatrix = `matrix3d(${a},${d},0,${g},${b},${e},0,${h},0,0,1,0,${c},${f},0,1)`;
-  video.classList.add('projected-video');
-  video.style.position = 'fixed';
-  video.style.left = '0px';
-  video.style.top = '0px';
-  video.style.right = 'auto';
-  video.style.bottom = 'auto';
-  video.style.width = `${sourceWidth}px`;
-  video.style.height = `${sourceHeight}px`;
-  video.style.maxWidth = 'none';
-  video.style.maxHeight = 'none';
-  video.style.opacity = '1';
-  video.style.visibility = 'visible';
-  video.style.transformOrigin = '0 0';
-  video.style.transform = cssMatrix;
-  video.style.webkitTransform = cssMatrix;
-  video.style.objectFit = 'fill';
-  video.style.filter = 'brightness(1.28) contrast(1.06)';
-  video.style.border = '0';
-  video.style.borderRadius = '0';
-  video.style.boxShadow = 'none';
-  video.style.zIndex = '12';
-  cinemaScreen.visible = false;
+  if (cinemaScreen) cinemaScreen.visible = true;
 }
 
 function makeMovieErrorTexture(error) {
@@ -4150,9 +4085,7 @@ async function loadProjectionItem(index) {
       video.load();
 
       if (isMobile) {
-        // Для телефона не ждём HAVE_CURRENT_DATA/loadeddata: на отдельных версиях
-        // Safari они приходят только после пользовательского жеста. Сразу после
-        // метаданных показываем нативный video overlay, а запуск пробуем отдельно.
+        // The mobile video is a WebGL texture on cinemaScreen, not a DOM overlay.
         if (playback.isRemote) video.muted = true;
         const attemptMobilePlayback = (allowMutedRetry = true) => {
           let playResult;
@@ -4176,11 +4109,9 @@ async function loadProjectionItem(index) {
             updateMovieHud(false);
           });
         };
-        // Put the native video over the cinema screen before asking Safari to play.
         await waitForVideoReady(video, false, videoSrc);
         if (moviePlayback !== playback || playback.loadToken !== token || !isProjecting) return;
         fitCinemaScreen(video.videoWidth, video.videoHeight, true);
-        updateMovieVideoOverlay();
         attemptMobilePlayback(true);
       } else {
         const playPromise = video.play();
@@ -4192,18 +4123,28 @@ async function loadProjectionItem(index) {
 
       playback.loading = false;
       video.playbackRate = playback.speed;
-      {
-        const maxTextureEdge = isMobile ? 960 : 1920;
+      if (isMobile) {
+        // A VideoTexture paints directly onto the cinema's 3D screen surface.
+        const texture = new THREE.VideoTexture(video);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.generateMipmaps = false;
+        playback.texture = texture;
+        playback.videoCanvas = null;
+        playback.videoCtx = null;
+        screenMaterial.map = texture;
+        screenMaterial.color.set(0xffffff);
+        screenMaterial.needsUpdate = true;
+      } else {
+        const maxTextureEdge = 1920;
         const frameScale = Math.min(1, maxTextureEdge / Math.max(video.videoWidth, video.videoHeight));
         const videoCanvas = document.createElement('canvas');
         videoCanvas.width = Math.max(1, Math.round(video.videoWidth * frameScale));
         videoCanvas.height = Math.max(1, Math.round(video.videoHeight * frameScale));
         const videoCtx = videoCanvas.getContext('2d', { alpha: false, desynchronized: true });
         if (!videoCtx) throw new Error('Браузер не смог создать canvas для видеокадров.');
-        // A native mobile video layer is projected over the exact 3D cinema screen quad.
-        if (isMobile) videoCtx.filter = 'brightness(1.28) contrast(1.06)';
         drawImageContain(videoCtx, video, videoCanvas.width, videoCanvas.height);
-
         const texture = new THREE.CanvasTexture(videoCanvas);
         texture.colorSpace = THREE.SRGBColorSpace;
         texture.minFilter = THREE.LinearFilter;
@@ -4213,7 +4154,7 @@ async function loadProjectionItem(index) {
         playback.videoCanvas = videoCanvas;
         playback.videoCtx = videoCtx;
         playback.lastVideoTime = video.currentTime;
-        screenMaterial.map = playback.texture;
+        screenMaterial.map = texture;
         screenMaterial.color.set(0xffffff);
         screenMaterial.needsUpdate = true;
       }
