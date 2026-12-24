@@ -1,0 +1,4 @@
+# Python dependencies for gallery and movie generators
+Pillow>=10.0
+
+# ffmpeg and ffprobe are external programs; install them separately and add to PATH.
