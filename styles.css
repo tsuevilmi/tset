@@ -389,3 +389,59 @@
   }
   .nightmare-red-overlay.active { opacity:1; }
 }
+
+
+/* Nightmare sprint stamina: compact HUD bar near the bottom edge. */
+#nightmareStamina {
+  display:none;
+  position:fixed;
+  left:50%;
+  bottom:calc(env(safe-area-inset-bottom, 0px) + 22px);
+  transform:translateX(-50%);
+  z-index:42;
+  width:min(250px, 42vw);
+  padding:8px 11px 9px;
+  background:rgba(12,5,7,.82);
+  border:1px solid rgba(190,35,48,.75);
+  border-radius:4px;
+  box-shadow:0 4px 18px rgba(0,0,0,.28);
+  pointer-events:none;
+}
+#nightmareStamina.show { display:block; }
+.nightmare-stamina-label {
+  display:block;
+  margin-bottom:6px;
+  color:rgba(255,232,230,.86);
+  font:700 9px 'Courier New',monospace;
+  letter-spacing:1.2px;
+  text-align:center;
+}
+.nightmare-stamina-track {
+  width:100%;
+  height:7px;
+  overflow:hidden;
+  background:rgba(255,255,255,.16);
+  border:1px solid rgba(255,255,255,.24);
+  border-radius:5px;
+}
+#nightmareStaminaFill {
+  width:100%;
+  height:100%;
+  transform:scaleX(1);
+  transform-origin:left center;
+  background:linear-gradient(90deg,#9c101b,#ff3543);
+  border-radius:4px;
+  will-change:transform;
+}
+#nightmareStamina.exhausted #nightmareStaminaFill {
+  background:#8b1018;
+}
+@media (max-width:900px) {
+  #nightmareStamina {
+    width:min(165px, 36vw);
+    bottom:calc(env(safe-area-inset-bottom, 0px) + 16px);
+    padding:7px 8px 8px;
+  }
+  .nightmare-stamina-label { font-size:8px; margin-bottom:5px; }
+  .nightmare-stamina-track { height:6px; }
+}
