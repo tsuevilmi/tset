@@ -7,6 +7,8 @@ import { installCheats } from './cheats.js';
 
 const loadingEl = document.getElementById('loading');
 const nightmareTimerElement = document.getElementById('nightmareTimer');
+const nightmareStaminaElement = document.getElementById('nightmareStamina');
+const nightmareStaminaFill = document.getElementById('nightmareStaminaFill');
 const { GALLERY, paintings, MOVIES } = await loadGalleryData();
 
 /* =========================================================
@@ -3492,6 +3494,27 @@ const thiefBezelMaterial = new THREE.MeshStandardMaterial({
 });
 const thiefPupilMaterial = new THREE.MeshBasicMaterial({ color: 0xff1717 });
 const thiefGlintMaterial = new THREE.MeshBasicMaterial({ color: 0xffd0d0 });
+const thiefAuraCanvas = document.createElement('canvas');
+thiefAuraCanvas.width = thiefAuraCanvas.height = 128;
+const thiefAuraContext = thiefAuraCanvas.getContext('2d');
+const thiefAuraGradient = thiefAuraContext.createRadialGradient(64, 64, 2, 64, 64, 64);
+thiefAuraGradient.addColorStop(0, 'rgba(255, 0, 25, 0.48)');
+thiefAuraGradient.addColorStop(0.22, 'rgba(255, 0, 18, 0.34)');
+thiefAuraGradient.addColorStop(0.58, 'rgba(255, 0, 12, 0.14)');
+thiefAuraGradient.addColorStop(1, 'rgba(255, 0, 0, 0)');
+thiefAuraContext.fillStyle = thiefAuraGradient;
+thiefAuraContext.fillRect(0, 0, 128, 128);
+const thiefAuraTexture = new THREE.CanvasTexture(thiefAuraCanvas);
+const thiefAuraMaterial = new THREE.SpriteMaterial({
+  map: thiefAuraTexture,
+  color: 0xff1828,
+  transparent: true,
+  opacity: 0.95,
+  blending: THREE.AdditiveBlending,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
 
 function createPursuerEye() {
   const root = new THREE.Group();
@@ -3506,6 +3529,11 @@ function createPursuerEye() {
   const glint = new THREE.Mesh(thiefGlintGeometry, thiefGlintMaterial);
   glint.position.set(-0.085, 0.09, 0.69);
   root.add(glint);
+  const aura = new THREE.Sprite(thiefAuraMaterial);
+  aura.position.set(0, 0, -0.08);
+  aura.scale.set(2.8, 2.8, 1);
+  aura.renderOrder = 1001;
+  root.add(aura);
   root.scale.setScalar(1);
   root.visible = false;
   root.renderOrder = 20;
@@ -3530,6 +3558,9 @@ let nightmareStartedAt = 0;
 let nightmareTimerLastSecond = -1;
 let nightmareTimerHideTimer = null;
 let nightmareSavedMobileShadows = null;
+let nightmareStamina = 1;
+let nightmareStaminaUsed = false;
+let nightmareStaminaLastPercent = -1;
 const nightmareMazeMeshes = [];
 const nightmareMazeSegments = [];
 const nightmareMazeAnimatingSegments = [];
@@ -3958,9 +3989,47 @@ function finishNightmareTimer() {
   }, 4200);
 }
 
+function updateNightmareStamina(dt, isMoving, runRequested) {
+  if (!nightmareModeActive) return false;
+
+  if (runRequested && isMoving && nightmareStamina > 0) {
+    nightmareStamina = Math.max(0, nightmareStamina - dt / 6.2);
+    nightmareStaminaUsed = true;
+  } else if (!isMoving) {
+    nightmareStamina = Math.min(1, nightmareStamina + dt / 7.5);
+  }
+
+  const percent = Math.round(nightmareStamina * 100);
+  if (nightmareStaminaElement) {
+    const shouldShow = nightmareStaminaUsed && (percent < 100 || runRequested);
+    nightmareStaminaElement.classList.toggle('show', shouldShow);
+    if (percent !== nightmareStaminaLastPercent) {
+      nightmareStaminaLastPercent = percent;
+      if (nightmareStaminaFill) {
+        nightmareStaminaFill.style.transform = `scaleX(${nightmareStamina.toFixed(3)})`;
+      }
+      nightmareStaminaElement.setAttribute('aria-valuenow', String(percent));
+    }
+    nightmareStaminaElement.classList.toggle('exhausted', percent <= 15);
+  }
+  return runRequested && isMoving && nightmareStamina > 0.001;
+}
+
+function resetNightmareStamina() {
+  nightmareStamina = 1;
+  nightmareStaminaUsed = false;
+  nightmareStaminaLastPercent = -1;
+  if (nightmareStaminaElement) {
+    nightmareStaminaElement.classList.remove('show', 'exhausted');
+    nightmareStaminaElement.setAttribute('aria-valuenow', '100');
+  }
+  if (nightmareStaminaFill) nightmareStaminaFill.style.transform = 'scaleX(1)';
+}
+
 function startNightmareMode() {
   if (nightmareModeActive) return;
   nightmareModeActive = true;
+  resetNightmareStamina();
   startNightmareTimer();
   pauseGalleryRadioForNightmare();
   if (!nightmareRedOverlay) {
@@ -3986,6 +4055,7 @@ function startNightmareMode() {
 function stopNightmareMode() {
   if (!nightmareModeActive) return;
   nightmareModeActive = false;
+  resetNightmareStamina();
   finishNightmareTimer();
   renderer.domElement.style.filter = '';
   if (nightmareSavedMobileShadows) {
@@ -4085,7 +4155,12 @@ function startFilmThief(reason) {
   filmThiefEye.visible = true;
   filmThiefState = {
     reason, mode: 'chasing', elapsed: 0,
-    path: [], pathRefreshAt: 0
+    path: [], pathRefreshAt: 0,
+    lastSeenPosition: camera.position.clone(),
+    searchTarget: camera.position.clone(),
+    sightCheckAt: 0,
+    searchStartedAt: 0,
+    nextSearchAt: 0
   };
   startNightmareMode();
   if (isMobile && !mobile.runToggle) {
@@ -4187,11 +4262,11 @@ function finishFilmTheft() {
   publishLocalMultiplayerState();
 }
 
-function filmThiefHasClearPathTo(target) {
+function filmThiefHasClearPathTo(target, sampleStep = 0.38) {
   const dx = target.x - filmThiefEye.position.x;
   const dz = target.z - filmThiefEye.position.z;
   const distance = Math.hypot(dx, dz);
-  const steps = Math.max(1, Math.ceil(distance / 0.10));
+  const steps = Math.max(1, Math.ceil(distance / sampleStep));
   for (let index = 1; index < steps; index++) {
     const t = index / steps;
     const x = filmThiefEye.position.x + dx * t;
@@ -4199,6 +4274,56 @@ function filmThiefHasClearPathTo(target) {
     if (checkCollision(x, z, filmThiefEye.position.y + 0.58, 0.58)) return false;
   }
   return true;
+}
+
+function updateFilmThiefSight(target, now) {
+  if (now < filmThiefState.sightCheckAt) return;
+  filmThiefState.sightCheckAt = now + 260;
+  const distance = Math.hypot(
+    target.x - filmThiefEye.position.x,
+    target.z - filmThiefEye.position.z
+  );
+  const canSee = distance <= 24 && filmThiefHasClearPathTo(target, 0.42);
+
+  if (canSee) {
+    filmThiefState.lastSeenPosition.copy(target);
+    if (filmThiefState.mode === 'searching') {
+      filmThiefState.mode = 'chasing';
+      filmThiefState.searchStartedAt = 0;
+      filmThiefState.pathRefreshAt = 0;
+      publishLocalMultiplayerState();
+    }
+    return;
+  }
+
+  if (filmThiefState.mode === 'chasing') {
+    filmThiefState.mode = 'searching';
+    filmThiefState.searchStartedAt = now;
+    filmThiefState.searchTarget.copy(filmThiefState.lastSeenPosition);
+    filmThiefState.nextSearchAt = now + 1800;
+    filmThiefState.pathRefreshAt = 0;
+    publishLocalMultiplayerState();
+  }
+}
+
+function chooseFilmThiefSearchPoint(now) {
+  const elapsed = Math.max(0, now - filmThiefState.searchStartedAt);
+  const radius = Math.min(10, 3.5 + elapsed * 0.00035);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const angle = Math.random() * Math.PI * 2;
+    const distance = radius * (0.45 + Math.random() * 0.55);
+    const candidate = new THREE.Vector3(
+      filmThiefState.lastSeenPosition.x + Math.cos(angle) * distance,
+      filmThiefEye.position.y,
+      filmThiefState.lastSeenPosition.z + Math.sin(angle) * distance
+    );
+    if (checkCollision(candidate.x, candidate.z, candidate.y + 0.58, 0.45)) continue;
+    filmThiefState.searchTarget.copy(candidate);
+    filmThiefState.pathRefreshAt = 0;
+    filmThiefState.nextSearchAt = now + 2200 + Math.random() * 900;
+    return;
+  }
+  filmThiefState.nextSearchAt = now + 900;
 }
 
 function updateFilmThief(dt) {
@@ -4225,23 +4350,41 @@ function updateFilmThief(dt) {
     return;
   }
   filmThiefState.elapsed += dt;
-  const target = new THREE.Vector3(
+  const now = performance.now();
+  const playerTarget = new THREE.Vector3(
     camera.position.x,
     camera.position.y + 0.06 + Math.sin(filmThiefState.elapsed * 5.5) * 0.12,
     camera.position.z
   );
-  if (filmThiefEye.position.distanceTo(target) <= 0.92 && filmThiefHasClearPathTo(target)) {
+
+  updateFilmThiefSight(playerTarget, now);
+  if (filmThiefState.mode === 'chasing' &&
+      filmThiefEye.position.distanceTo(playerTarget) <= 0.92 &&
+      filmThiefHasClearPathTo(playerTarget)) {
     finishFilmTheft();
     return;
   }
-  const speed = filmThiefState.reason === 'deleted' ? 4.2 : 3.9;
-  const now = performance.now();
+
+  let destination = playerTarget;
+  let speed = filmThiefState.reason === 'deleted' ? 4.2 : 3.9;
+  if (filmThiefState.mode === 'searching') {
+    if (now >= filmThiefState.nextSearchAt &&
+        Math.hypot(
+          filmThiefEye.position.x - filmThiefState.searchTarget.x,
+          filmThiefEye.position.z - filmThiefState.searchTarget.z
+        ) < 1.25) {
+      chooseFilmThiefSearchPoint(now);
+    }
+    destination = filmThiefState.searchTarget;
+    speed = 3.05;
+  }
+
   if (!filmThiefState.pathRefreshAt || now >= filmThiefState.pathRefreshAt) {
-    // Reuse the gallery's A* navigation grid so the eye can go around doors,
-    // gallery partitions and the changing nightmare walls instead of clipping through them.
-    const route = findWheelchairPath(filmThiefEye.position, target);
+    // The eye follows the last known player position while searching instead of
+    // receiving live coordinates through walls.
+    const route = findWheelchairPath(filmThiefEye.position, destination);
     filmThiefState.path = route || [];
-    filmThiefState.pathRefreshAt = now + 650;
+    filmThiefState.pathRefreshAt = now + (filmThiefState.mode === 'searching' ? 850 : 650);
   }
   while (filmThiefState.path.length &&
       Math.hypot(
@@ -4252,10 +4395,12 @@ function updateFilmThief(dt) {
   }
   const pathWaypoint = filmThiefState.path[0];
   const waypoint = pathWaypoint
-    ? new THREE.Vector3(pathWaypoint.x, target.y, pathWaypoint.z)
-    : target;
+    ? new THREE.Vector3(pathWaypoint.x, destination.y, pathWaypoint.z)
+    : destination;
   moveFilmThiefWithCollision(waypoint, speed, dt);
-  filmThiefEye.lookAt(camera.position);
+  filmThiefEye.lookAt(
+    filmThiefState.mode === 'searching' ? destination : camera.position
+  );
   filmThiefEye.rotation.z = Math.sin(filmThiefState.elapsed * 7) * 0.06;
   filmThiefEye.scale.setScalar(0.97 + Math.sin(filmThiefState.elapsed * 8) * 0.025);
 }
@@ -5229,10 +5374,12 @@ function checkCollision(x, z, y, radius = PLAYER_RADIUS) {
 function updateMovement(dt) {
   if (isRidingWheelchair) {
     updateWheelchairRiderCamera();
+    updateNightmareStamina(dt, false, false);
     return;
   }
   if (isSitting) {
     if (sittingAnchor) camera.position.copy(sittingAnchor);
+    updateNightmareStamina(dt, false, false);
     camera.rotation.order = 'YXZ';
     camera.rotation.y = yaw;
     camera.rotation.x = pitch;
@@ -5258,7 +5405,9 @@ function updateMovement(dt) {
 
   // Shift ускоряет как ходьбу, так и полёт. Снижение в полёте назначено на Control.
   const isRunning = isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight']);
-  const runMultiplier = isRunning ? 2.0 : 1.0;
+  const isMoving = Math.hypot(inputX, inputZ) > 0.05 || Math.abs(inputY) > 0.05;
+  const canRun = updateNightmareStamina(dt, isMoving, isRunning);
+  const runMultiplier = isRunning && (!nightmareModeActive || canRun) ? 2.0 : 1.0;
   
   const baseSpeed = flyMode ? 10 : (isSitting ? 2.5 : 4.5);
   const speed = baseSpeed * runMultiplier;
@@ -5318,9 +5467,9 @@ const multiplayerSystem = createMultiplayerSystem({
       y: filmThiefEye.position.y,
       z: filmThiefEye.position.z
     } : null,
-    nightmare: !!(filmThiefState && filmThiefState.mode === 'chasing'),
+    nightmare: !!(filmThiefState && filmThiefState.mode !== 'vanishing'),
     cinema: getLocalCinemaSyncState(),
-    running: !!(!isSitting && !flyMode && (isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight'])) && (Math.abs(mobile.moveX || 0) + Math.abs(mobile.moveY || 0) > 0.05 || !!keys['KeyW'] || !!keys['KeyA'] || !!keys['KeyS'] || !!keys['KeyD'] || !!keys['ArrowUp'] || !!keys['ArrowDown'] || !!keys['ArrowLeft'] || !!keys['ArrowRight'])),
+    running: !!(!isSitting && !flyMode && (!nightmareModeActive || nightmareStamina > 0.001) && (isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight'])) && (Math.abs(mobile.moveX || 0) + Math.abs(mobile.moveY || 0) > 0.05 || !!keys['KeyW'] || !!keys['KeyA'] || !!keys['KeyS'] || !!keys['KeyD'] || !!keys['ArrowUp'] || !!keys['ArrowDown'] || !!keys['ArrowLeft'] || !!keys['ArrowRight'])),
     sitting: !!isSitting,
     benchIndex: isRidingWheelchair ? -2 : (isSitting && sittingBench ? benchPositions.indexOf(sittingBench) : -1),
     seatIndex: isRidingWheelchair ? 0 : (isSitting && sittingBench ? (sittingSeatIndex ?? 0) : -1)
