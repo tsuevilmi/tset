@@ -150,13 +150,39 @@ function createStickman(id, nickname, color) {
   head.castShadow = false;
   headPivot.add(head);
 
-  // Глаза закреплены на голове, поэтому взгляд следует за наклоном камеры.
+  // Normal face.
+  const normalFace = new THREE.Group();
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x171717 });
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), eyeMat);
     eye.position.set(side * 0.065, 0.025, -0.164);
-    headPivot.add(eye);
+    normalFace.add(eye);
   }
+  headPivot.add(normalFace);
+
+  // The nightmare face is a local visual overlay; it does not change player state.
+  const nightmareFace = new THREE.Group();
+  const nightmareEyeMat = new THREE.MeshBasicMaterial({ color: 0xff1738 });
+  const nightmareMouthMat = new THREE.MeshBasicMaterial({ color: 0x100005 });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), nightmareEyeMat);
+    eye.position.set(side * 0.065, 0.025, -0.174);
+    nightmareFace.add(eye);
+  }
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.022, 0.018), nightmareMouthMat);
+  mouth.position.set(0, -0.075, -0.17);
+  nightmareFace.add(mouth);
+  for (const side of [-1, 1]) {
+    const fang = new THREE.Mesh(
+      new THREE.ConeGeometry(0.014, 0.05, 5),
+      new THREE.MeshBasicMaterial({ color: 0xf4dce0 })
+    );
+    fang.position.set(side * 0.035, -0.086, -0.184);
+    fang.rotation.x = Math.PI;
+    nightmareFace.add(fang);
+  }
+  nightmareFace.visible = false;
+  headPivot.add(nightmareFace);
 
   setStickmanSegment(root, [0, 1.42, 0], [0, 0.82, 0], 0.055, bodyMat);
   const leftArm = new THREE.Group();
@@ -214,6 +240,9 @@ function createStickman(id, nickname, color) {
     leftLeg,
     rightLeg,
     headPivot,
+    normalFace,
+    nightmareFace,
+    targetNightmare: false,
     bodyMat,
     jointMat,
     nameSprite,
@@ -269,6 +298,9 @@ function updateRemotePlayer(data) {
     avatar.color = color;
   }
   avatar.targetPitch = Number.isFinite(remotePitch) ? THREE.MathUtils.clamp(remotePitch, -1.35, 1.35) : 0;
+  avatar.targetNightmare = !!data.nightmare;
+  avatar.normalFace.visible = !avatar.targetNightmare;
+  avatar.nightmareFace.visible = avatar.targetNightmare;
   avatar.heldReel.visible = !!(data.heldFilm && data.heldFilm.active !== false);
   avatar.targetRunning = !!data.running;
   avatar.targetSitting = !!data.sitting;
@@ -360,6 +392,16 @@ async function sendLocalPlayerState(force = false) {
   const previous = multiplayerLastSent;
   const heldFilmSignature = JSON.stringify(payload.heldFilm || null);
   const cinemaSignature = JSON.stringify(payload.cinema || null);
+  const filmThief = payload.filmThief && payload.filmThief.active
+    ? {
+        active: true,
+        mode: payload.filmThief.mode || 'chasing',
+        x: Math.round(Number(payload.filmThief.x || 0) * 2) / 2,
+        y: Math.round(Number(payload.filmThief.y || 0) * 2) / 2,
+        z: Math.round(Number(payload.filmThief.z || 0) * 2) / 2
+      }
+    : null;
+  const filmThiefSignature = JSON.stringify(filmThief);
   const moved = !previous ||
     Math.abs(payload.x - previous.x) > 0.04 ||
     Math.abs(payload.y - previous.y) > 0.04 ||
@@ -369,13 +411,17 @@ async function sendLocalPlayerState(force = false) {
     (Number.isFinite(payload.wheelchairYaw) !== Number.isFinite(previous.wheelchairYaw)) ||
     (Number.isFinite(payload.wheelchairYaw) && Math.abs(Math.atan2(Math.sin(payload.wheelchairYaw - previous.wheelchairYaw), Math.cos(payload.wheelchairYaw - previous.wheelchairYaw))) > 0.035) ||
     payload.sitting !== previous.sitting || payload.running !== previous.running || payload.benchIndex !== previous.benchIndex || payload.seatIndex !== previous.seatIndex ||
-    heldFilmSignature !== previous.heldFilmSignature || cinemaSignature !== previous.cinemaSignature;
+    heldFilmSignature !== previous.heldFilmSignature ||
+    cinemaSignature !== previous.cinemaSignature ||
+    filmThiefSignature !== previous.filmThiefSignature ||
+    !!payload.nightmare !== !!previous.nightmare;
   if (!force && !moved && now - multiplayerLastSentAt < 1800) return;
   multiplayerLastSent = {
     x: payload.x, y: payload.y, z: payload.z, yaw: payload.yaw, pitch: payload.pitch,
     wheelchairYaw: payload.wheelchairYaw, sitting: payload.sitting, running: payload.running,
     benchIndex: payload.benchIndex, seatIndex: payload.seatIndex,
-    heldFilmSignature, cinemaSignature
+    heldFilmSignature, cinemaSignature, filmThiefSignature,
+    nightmare: !!payload.nightmare
   };
   multiplayerLastSentAt = now;
   multiplayerSending = true;
