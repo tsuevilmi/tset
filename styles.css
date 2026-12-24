@@ -378,3 +378,14 @@
     letter-spacing:1px;
   }
 }
+
+
+/* Avoid full-screen blend-mode compositing on mobile GPUs. */
+@media (max-width: 900px) {
+  .nightmare-red-overlay,
+  .nightmare-red-overlay.active {
+    mix-blend-mode:normal;
+    background:rgba(145, 0, 10, .30);
+  }
+  .nightmare-red-overlay.active { opacity:1; }
+}
