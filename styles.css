@@ -324,3 +324,6 @@
   @media (display-mode: fullscreen), (display-mode: standalone) {
     html, body, #game { height:100%; height:100dvh; }
   }
+
+/* Allow the drop control to receive touch events above the look area. */
+#filmStatus #dropFilmButton { pointer-events:auto; touch-action:manipulation; cursor:pointer; }
