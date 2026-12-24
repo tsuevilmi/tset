@@ -3626,6 +3626,7 @@ function removeNightmareMaze() {
   nightmareMazeMeshes.length = 0;
   nightmareMazeColliders.length = 0;
   nightmareMazeMapWalls.length = 0;
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
 
 function regenerateNightmareMaze() {
