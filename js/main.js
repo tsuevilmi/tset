@@ -1636,6 +1636,8 @@ function moveArtistHallToCell(hall, cell) {
   const oldZ = hall.z;
   const dx = hx - oldX;
   const dz = hz - oldZ;
+  if (Math.abs(dx) < 0.001 && Math.abs(dz) < 0.001) return;
+
   const roomHalf = hall.roomHalf;
   const pointIsInside = (point, padding = 0) => point &&
     Math.abs(point.x - oldX) <= roomHalf + padding &&
@@ -1647,7 +1649,7 @@ function moveArtistHallToCell(hall, cell) {
     }
   };
 
-  // Не оставляем игрока и маршрут коляски в старых координатах комнаты.
+  // Переносим игрока и маршрут коляски вместе с комнатой.
   if (pointIsInside(camera.position)) {
     camera.position.x += dx;
     camera.position.z += dz;
@@ -1678,12 +1680,6 @@ function moveArtistHallToCell(hall, cell) {
   hall.z = hz;
   hall.buildBaseX = (Number(hall.buildBaseX) || 0) + dx;
   hall.buildBaseZ = (Number(hall.buildBaseZ) || 0) + dz;
-  const progress = Number.isFinite(hall.buildProgress) ? hall.buildProgress : 1;
-  hall.roomGroup.position.set(
-    hall.buildBaseX - 7 * (1 - progress),
-    0,
-    hall.buildBaseZ
-  );
 
   for (const collider of hall.colliders || []) {
     collider.minX += dx; collider.maxX += dx;
@@ -1713,12 +1709,8 @@ function moveArtistHallToCell(hall, cell) {
   const prefix = `${hall.artist}::`;
   for (const [key, record] of paintingRecords) {
     if (!key.startsWith(prefix)) continue;
+    if (record.group.parent !== hall.roomGroup) hall.roomGroup.attach(record.group);
     for (const mesh of record.meshes) unregisterInteractable(mesh);
-    record.group.position.x += dx;
-    record.group.position.z += dz;
-    for (const mesh of record.meshes) {
-      registerInteractable(mesh, record.group.position.x, record.group.position.z);
-    }
     if (record.collider) {
       removePaintingColliderFromGrid(record.collider);
       record.collider.minX += dx; record.collider.maxX += dx;
@@ -1736,21 +1728,61 @@ function moveArtistHallToCell(hall, cell) {
     if (slot) task.target.set(slot.x, 2.2, slot.z);
   }
 
+  // Every queued move starts where the previous queued move will finish.
+  const startPosition = (hall.pendingMovePosition || hall.roomGroup.position).clone();
+  const endPosition = startPosition.clone();
+  endPosition.x += dx;
+  endPosition.z += dz;
+  hall.pendingMovePosition = endPosition;
   if (hall.builderTarget) hall.builderTarget.set(hx, 2.0, hz);
+
+  hall.moveTasks ||= new Set();
+  let moveFinished = false;
+  const moveTask = builders.enqueue(
+    new THREE.Vector3(hx, 2.0, hz),
+    () => {},
+    progress => {
+      const eased = progress * progress * (3 - 2 * progress);
+      hall.roomGroup.position.lerpVectors(startPosition, endPosition, eased);
+      if (progress >= 1 && !moveFinished) {
+        moveFinished = true;
+        hall.roomGroup.position.copy(endPosition);
+        if (hall.pendingMovePosition === endPosition) hall.pendingMovePosition = null;
+        hall.moveTasks.delete(moveTask);
+        for (const [key, record] of paintingRecords) {
+          if (!key.startsWith(prefix)) continue;
+          for (const mesh of record.meshes) unregisterInteractable(mesh);
+          const worldX = record.group.position.x + endPosition.x;
+          const worldZ = record.group.position.z + endPosition.z;
+          for (const mesh of record.meshes) registerInteractable(mesh, worldX, worldZ);
+        }
+      }
+    }
+  );
+  hall.moveTasks.add(moveTask);
+
   if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
 }
-
 function removeArtistHallFromWorld(artist) {
   const hall = hallByArtist.get(artist);
   const prefix = `${artist}::`;
+
+  if (hall?.buildTask) builders.cancel(hall.buildTask);
+  if (hall?.moveTasks) {
+    for (const task of Array.from(hall.moveTasks)) builders.cancel(task);
+    hall.moveTasks.clear();
+  }
 
   for (const [key, task] of Array.from(pendingPaintingTasks)) {
     if (!key.startsWith(prefix)) continue;
     pendingPaintingTasks.delete(key);
     if (task.builderTask) builders.cancel(task.builderTask);
   }
-  for (const key of Array.from(paintingRecords.keys())) {
-    if (key.startsWith(prefix)) removePaintingFromWorld(artist, key.slice(prefix.length));
+  for (const [key, record] of Array.from(paintingRecords)) {
+    if (record.artist === artist || key.startsWith(prefix)) {
+      const file = record.file || key.slice(prefix.length);
+      removePaintingFromWorld(artist, file);
+    }
   }
 
   knownGalleryFiles.delete(artist);
@@ -1845,10 +1877,23 @@ function scheduleArtistHallRemoval(artist) {
     return;
   }
 
+  if (hall.buildTask) builders.cancel(hall.buildTask);
+  if (hall.moveTasks) {
+    for (const task of Array.from(hall.moveTasks)) builders.cancel(task);
+    hall.moveTasks.clear();
+  }
+  hall.pendingMovePosition = null;
+
+  // If the room has not started appearing, remove its hidden shell immediately.
+  if (!hall.roomGroup.visible && !(hall.buildProgress > 0)) {
+    removeArtistHallFromWorld(artist);
+    return;
+  }
+
   let startScales = null;
   let removed = false;
-  builders.enqueue(
-    hall.builderTarget || new THREE.Vector3(hall.x, 2.0, hall.z),
+  hall.removalTask = builders.enqueue(
+    new THREE.Vector3(hall.x, 2.0, hall.z),
     () => { hall.roomGroup.visible = true; },
     progress => {
       hall.roomGroup.visible = true;
@@ -1935,10 +1980,11 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor, onlySide = null) {
   });
 }
 
-function captureSceneChildrenAsGroup(startIndex) {
+function captureSceneChildrenAsGroup(startIndex, pivot = null) {
   const objects = scene.children.slice(startIndex);
   const group = new THREE.Group();
   scene.add(group);
+  if (pivot) group.position.copy(pivot);
   for (const object of objects) group.attach(object);
   return group;
 }
@@ -1970,7 +2016,14 @@ function createHallWallSections(hx, hz, roomHalf, accentColor) {
     const startIndex = scene.children.length;
     createSide();
     addHallWayfinding(hx, hz, roomHalf, accentColor, sideIndex);
-    return captureSceneChildrenAsGroup(startIndex);
+    const pivot = sideIndex === 0
+      ? new THREE.Vector3(hx, 0, hz - roomHalf)
+      : sideIndex === 1
+        ? new THREE.Vector3(hx, 0, hz + roomHalf)
+        : sideIndex === 2
+          ? new THREE.Vector3(hx - roomHalf, 0, hz)
+          : new THREE.Vector3(hx + roomHalf, 0, hz);
+    return captureSceneChildrenAsGroup(startIndex, pivot);
   });
 }
 
@@ -2062,6 +2115,7 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
     paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8,
     ...refs,
     wallSections,
+    moveTasks: new Set(),
     buildBaseX: 0, buildBaseZ: 0, buildProgress: 0,
     builderTarget: new THREE.Vector3(hx, 2.0, hz)
   };
@@ -2176,6 +2230,7 @@ hallData.forEach((data) => {
     paintingLayoutCount: Math.max(1, Math.ceil(GALLERY[artist].length / 8)) * 8,
     ...refs,
     wallSections,
+    moveTasks: new Set(),
     buildBaseX: 0, buildBaseZ: 0, buildProgress: 1
   });
 });
@@ -2400,11 +2455,15 @@ function loadPaintingIntoSlot(artist, file, slot) {
       label.position.set(0, -h / 2 - FRAME_PAD / 2 - 0.25, 0.125);
       group.add(label);
 
-      scene.add(group);
+      const parentHall = hallByArtist.get(artist);
+      if (parentHall?.roomGroup) parentHall.roomGroup.attach(group);
+      else scene.add(group);
       registerInteractable(pMesh, liveSlot.x, liveSlot.z);
       registerInteractable(fMesh, liveSlot.x, liveSlot.z);
       const collider = addPaintingCollider(liveSlot.x, liveSlot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
-      paintingRecords.set(getPaintingStableKey(artist, file), { group, meshes: [pMesh, fMesh], collider, opaqueTex });
+      paintingRecords.set(getPaintingStableKey(artist, file), {
+        artist, file, group, meshes: [pMesh, fMesh], collider, opaqueTex
+      });
     },
     undefined,
     error => console.error('Ошибка загрузки:', paintingData.src, error)
@@ -2419,7 +2478,8 @@ function removePaintingFromWorld(artist, file) {
   for (const mesh of record.meshes) unregisterInteractable(mesh);
   removePaintingColliderFromGrid(record.collider);
   if (currentHover && record.meshes.includes(currentHover)) currentHover = null;
-  scene.remove(record.group);
+  if (record.group.parent) record.group.parent.remove(record.group);
+  else scene.remove(record.group);
   record.group.traverse(object => {
     if (object.geometry) object.geometry.dispose();
     if (object.material && object.material !== outerFrameMat && object.material !== frameMat) {
