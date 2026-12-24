@@ -3524,7 +3524,6 @@ let nightmareRadioWasPlaying = false;
 let nightmareRadioSavedVolume = 0;
 let nightmareRedOverlay = null;
 let nightmareMazePhase = 0;
-let nightmareMazeNextAt = 0;
 const nightmareMazeMeshes = [];
 const nightmareMazeColliders = [];
 const nightmareMazeMapWalls = [];
@@ -3532,6 +3531,7 @@ const nightmareMazeMaterial = new THREE.MeshStandardMaterial({
   color: 0x250008, roughness: 0.92, metalness: 0.03,
   emissive: 0x2d0008, emissiveIntensity: 0.42
 });
+const nightmareMazeGeometry = new THREE.BoxGeometry(1, 1, 1);
 let nightmareAudioContext = null;
 let nightmareMusicGain = null;
 let nightmareMusicNodes = [];
@@ -3613,10 +3613,7 @@ function removeNightmareMaze() {
   for (let index = mapWalls.length - 1; index >= 0; index--) {
     if (mapWallSet.has(mapWalls[index])) mapWalls.splice(index, 1);
   }
-  nightmareMazeMeshes.forEach(mesh => {
-    scene.remove(mesh);
-    mesh.geometry.dispose();
-  });
+  nightmareMazeMeshes.forEach(mesh => scene.remove(mesh));
   nightmareMazeMeshes.length = 0;
   nightmareMazeColliders.length = 0;
   nightmareMazeMapWalls.length = 0;
@@ -3643,15 +3640,16 @@ function regenerateNightmareMaze() {
 
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
-      // Leave irregular openings between barriers so this is a maze, not a sealed grid.
-      if (randomAt(column, row, 0) < 0.43) continue;
+      // Keep only occasional gaps; the long barriers make routes narrower and less open.
+      if (randomAt(column, row, 0) < 0.14) continue;
 
       const x = bounds.minX + (column + 0.5) * tileSize;
       const z = bounds.minZ + (row + 0.5) * tileSize;
       const horizontal = randomAt(column, row, 1) > 0.5;
-      const length = tileSize * (0.48 + randomAt(column, row, 2) * 0.16);
-      const wallWidth = horizontal ? length : 0.20;
-      const wallDepth = horizontal ? 0.20 : length;
+      const length = tileSize * (0.84 + randomAt(column, row, 2) * 0.12);
+      const wallThickness = 0.26;
+      const wallWidth = horizontal ? length : wallThickness;
+      const wallDepth = horizontal ? wallThickness : length;
       const overlapsWall = (px, pz, radius) => {
         const nearestX = THREE.MathUtils.clamp(px, x - wallWidth / 2, x + wallWidth / 2);
         const nearestZ = THREE.MathUtils.clamp(pz, z - wallDepth / 2, z + wallDepth / 2);
@@ -3669,20 +3667,20 @@ function regenerateNightmareMaze() {
         const t = sample / sampleCount - 0.5;
         const sampleX = x + (horizontal ? t * length : 0);
         const sampleZ = z + (horizontal ? 0 : t * length);
-        if (checkCollision(sampleX, sampleZ, 1.42, 0.16)) {
+        if (checkCollision(sampleX, sampleZ, 0.34, 0.16)) {
           blocked = true;
           break;
         }
       }
       if (blocked) continue;
 
-      const geometry = new THREE.BoxGeometry(wallWidth, 2.85, wallDepth);
-      const mesh = new THREE.Mesh(geometry, nightmareMazeMaterial);
+      const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
       mesh.position.set(x, 1.425, z);
-      mesh.scale.y = 0.08;
+      mesh.scale.set(wallWidth, 2.85 * 0.08, wallDepth);
       mesh.userData.nightmareMazeFade = 0;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      // Maze barriers do not cast shadows: this removes a major rendering cost.
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       scene.add(mesh);
       nightmareMazeMeshes.push(mesh);
       nightmareMazeColliders.push(addCollider(x, z, wallWidth, wallDepth, 2.85));
@@ -3818,7 +3816,6 @@ function startNightmareMode() {
   renderer.domElement.style.filter = 'brightness(.42) contrast(1.25) saturate(1.12)';
   startNightmareMusic();
   regenerateNightmareMaze();
-  nightmareMazeNextAt = performance.now() + 4200;
   setRemoteNightmareFaces();
 }
 
@@ -3836,16 +3833,12 @@ function stopNightmareMode() {
 function updateNightmareMode() {
   if (!nightmareModeActive) return;
   const now = performance.now();
-  if (now >= nightmareMazeNextAt) {
-    regenerateNightmareMaze();
-    nightmareMazeNextAt = now + 4200;
-  }
   const pulse = 0.40 + (Math.sin(now * 0.0026) + 1) * 0.025;
   renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
   for (const mesh of nightmareMazeMeshes) {
     if (mesh.userData.nightmareMazeFade >= 1) continue;
     mesh.userData.nightmareMazeFade = Math.min(1, mesh.userData.nightmareMazeFade + 0.12);
-    mesh.scale.y = 0.08 + 0.92 * mesh.userData.nightmareMazeFade;
+    mesh.scale.y = 2.85 * (0.08 + 0.92 * mesh.userData.nightmareMazeFade);
   }
   setRemoteNightmareFaces();
 }
