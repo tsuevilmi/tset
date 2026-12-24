@@ -3815,7 +3815,7 @@ function startNightmareMode() {
     document.getElementById('game').appendChild(nightmareRedOverlay);
   }
   nightmareRedOverlay.classList.add('active');
-  renderer.domElement.style.filter = 'brightness(.68) contrast(1.18) saturate(1.12)';
+  renderer.domElement.style.filter = 'brightness(.42) contrast(1.25) saturate(1.12)';
   startNightmareMusic();
   regenerateNightmareMaze();
   nightmareMazeNextAt = performance.now() + 4200;
@@ -3840,7 +3840,7 @@ function updateNightmareMode() {
     regenerateNightmareMaze();
     nightmareMazeNextAt = now + 4200;
   }
-  const pulse = 0.66 + (Math.sin(now * 0.0026) + 1) * 0.025;
+  const pulse = 0.40 + (Math.sin(now * 0.0026) + 1) * 0.025;
   renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
   for (const mesh of nightmareMazeMeshes) {
     if (mesh.userData.nightmareMazeFade >= 1) continue;
