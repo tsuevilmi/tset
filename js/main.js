@@ -282,10 +282,11 @@ const compareArtistNames = (a, b) => String(a).localeCompare(String(b), undefine
 const artists = Object.keys(GALLERY).sort(compareArtistNames);
 const roomSizes = artists.map(artist => getRoomSize(GALLERY[artist].length));
 const initialMaxRoomSize = roomSizes.length ? Math.max(HALL_SIZE, ...roomSizes) : HALL_SIZE;
-// Возвращаем прежнюю плотность сетки: крупнейшая комната плюс 6 м.
-// Меньшие залы по-прежнему могут расширяться до этого размера.
-const maxRoomSize = initialMaxRoomSize;
-const CELL_SIZE = maxRoomSize + 6;
+// Запас для расширения используется внутри существующих промежутков между залами.
+// Он не увеличивает начальный шаг сетки и потому не разрежает всю галерею.
+const ROOM_GROWTH_HEADROOM = 8;
+const maxRoomSize = initialMaxRoomSize + ROOM_GROWTH_HEADROOM;
+const CELL_SIZE = initialMaxRoomSize + 6;
 
 // Делаем нечётную сетку, чтобы центральная ячейка точно совпадала с главным холлом.
 let GRID_COLS = Math.max(3, Math.ceil(Math.sqrt(artists.length + 1)));
@@ -2788,25 +2789,34 @@ let sittingSeatIndex = -1;
 
 let flyMode = false;
 const flyIndicator = document.getElementById('flyIndicator');
+const FLY_MIN_HEIGHT = 1.7;
 
 function setFlyMode(enabled) {
   const nextMode = enabled === true;
-  if (nextMode === flyMode) return flyMode;
   if (nextMode && isRidingWheelchair) exitWheelchairRide();
 
+  // Repeated fly(true) is also a recovery command if the camera was moved below the floor.
+  camera.position.y = Math.max(FLY_MIN_HEIGHT, camera.position.y);
   flyMode = nextMode;
   flyIndicator.classList.toggle('show', flyMode);
+
   if (flyMode) {
     isSitting = false;
     sittingBench = null;
     sittingAnchor = null;
+    sittingSeatIndex = -1;
     targetY = camera.position.y;
-    if (isMobile) document.getElementById('mobileSit').textContent = 'SIT';
   } else {
-    // After leaving flight mode, gently return to the normal standing height.
-    targetY = 1.7;
-    if (isMobile) document.getElementById('mobileSit').textContent = 'SIT';
+    isSitting = false;
+    sittingBench = null;
+    sittingAnchor = null;
+    sittingSeatIndex = -1;
+    targetY = FLY_MIN_HEIGHT;
+    keys['ControlLeft'] = false;
+    keys['ControlRight'] = false;
   }
+
+  if (isMobile) document.getElementById('mobileSit').textContent = 'SIT';
   return flyMode;
 }
 
@@ -4267,7 +4277,7 @@ function updateMovement(dt) {
     if (len > 1) { inputX /= len; inputZ /= len; }
     if (flyMode) {
       if (keys['Space']) inputY += 1;
-      if (keys['ShiftLeft'] || keys['ShiftRight'] || keys['ControlLeft']) inputY -= 1;
+      if (keys['ControlLeft'] || keys['ControlRight']) inputY -= 1;
     }
   }
 
@@ -4290,7 +4300,7 @@ function updateMovement(dt) {
   if (flyMode) {
     camera.position.x = newX;
     camera.position.z = newZ;
-    camera.position.y = newY;
+    camera.position.y = Math.max(FLY_MIN_HEIGHT, newY);
   } else {
     if (!checkCollision(newX, camera.position.z, camera.position.y)) camera.position.x = newX;
     if (!checkCollision(camera.position.x, newZ, camera.position.y)) camera.position.z = newZ;
