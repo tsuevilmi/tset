@@ -232,11 +232,13 @@ const mapBenches = [];
 const mapHalls = [];
 
 function addCollider(x, z, w, d, h, yBase = 0) {
-  colliders.push({
+  const collider = {
     minX: x - w/2, maxX: x + w/2,
     minZ: z - d/2, maxZ: z + d/2,
     minY: yBase, maxY: yBase + h
-  });
+  };
+  colliders.push(collider);
+  return collider;
 }
 
 function addMapWall(x, z, w, d) {
@@ -278,9 +280,11 @@ const hallData = [];
 const compareArtistNames = (a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base', numeric: true });
 const artists = Object.keys(GALLERY).sort(compareArtistNames);
 const roomSizes = artists.map(artist => getRoomSize(GALLERY[artist].length));
-const maxRoomSize = roomSizes.length ? Math.max(HALL_SIZE, ...roomSizes) : HALL_SIZE;
+const initialMaxRoomSize = roomSizes.length ? Math.max(HALL_SIZE, ...roomSizes) : HALL_SIZE;
+const ROOM_GROWTH_HEADROOM = 12;
+const maxRoomSize = initialMaxRoomSize + ROOM_GROWTH_HEADROOM;
 
-// Шаг сетки зависит от самой большой комнаты, чтобы залы не пересекались.
+// Небольшой запас вокруг каждого зала позволяет раздвигать стены без перестройки здания.
 const CELL_SIZE = maxRoomSize + 6;
 
 // Делаем нечётную сетку, чтобы центральная ячейка точно совпадала с главным холлом.
@@ -1527,6 +1531,12 @@ async function checkCatalogUpdates() {
         knownGalleryFiles.set(artist, known);
       }
 
+      const newFiles = files.filter(file => !known.has(file));
+      if (hall && newFiles.length) {
+        const requestedCount = hall.paintings.length + newFiles.length;
+        if (!expandArtistHall(hall, requestedCount)) continue;
+      }
+
       for (const file of files) {
         if (known.has(file)) continue;
         if (!hall) {
@@ -1534,11 +1544,9 @@ async function checkCatalogUpdates() {
           continue;
         }
         const currentCount = hall.paintings.length;
-        if (currentCount >= hall.paintingLayoutCount) {
-          showCatalogReloadNotice('Нужно расширить зал — нажмите, чтобы обновить галерею');
-          continue;
-        }
-        const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, hall.paintingLayoutCount);
+        if (currentCount >= hall.paintingLayoutCount) continue;
+        const plannedRoomSize = hall.expansionState?.targetRoomSize || hall.roomSize;
+        const slots = createPaintingSlots(hall.x, hall.z, plannedRoomSize, hall.paintingLayoutCount);
         const slot = slots[currentCount];
         if (!slot) {
           showCatalogReloadNotice('Нет свободной стены — нажмите, чтобы обновить галерею');
@@ -1774,6 +1782,11 @@ function removeArtistHallFromWorld(artist) {
   const prefix = `${artist}::`;
 
   if (hall?.buildTask) builders.cancel(hall.buildTask);
+  if (hall?.expansionTask) builders.cancel(hall.expansionTask);
+  if (hall) {
+    hall.expansionTask = null;
+    hall.expansionState = null;
+  }
   if (hall?.moveTasks) {
     for (const task of Array.from(hall.moveTasks)) builders.cancel(task);
     hall.moveTasks.clear();
@@ -1963,6 +1976,7 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor, onlySide = null) {
         postH / 2,
         wallZ + (!alongX ? sideSign * (DOOR_HALF - postW / 2 - 0.025) : 0)
       );
+      post.userData.roomDoorPart = true;
       scene.add(post);
     }
 
@@ -1971,6 +1985,7 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor, onlySide = null) {
       accentMat
     );
     lintel.position.set(wallX, topY, wallZ);
+    lintel.userData.roomDoorPart = true;
     scene.add(lintel);
 
     const threshold = new THREE.Mesh(
@@ -1982,6 +1997,7 @@ function addHallWayfinding(hx, hz, roomHalf, accentColor, onlySide = null) {
       0.018,
       hz + (axis === 'z' ? sign * (roomHalf - 0.36) : 0)
     );
+    threshold.userData.roomDoorPart = true;
     scene.add(threshold);
   });
 }
@@ -1991,7 +2007,13 @@ function captureSceneChildrenAsGroup(startIndex, pivot = null) {
   const group = new THREE.Group();
   scene.add(group);
   if (pivot) group.position.copy(pivot);
-  for (const object of objects) group.attach(object);
+  for (const object of objects) {
+    group.attach(object);
+    if (object.userData.roomDoorPart) {
+      object.userData.basePosition = object.position.clone();
+      object.userData.baseScale = object.scale.clone();
+    }
+  }
   return group;
 }
 
@@ -2029,7 +2051,9 @@ function createHallWallSections(hx, hz, roomHalf, accentColor) {
         : sideIndex === 2
           ? new THREE.Vector3(hx - roomHalf, 0, hz)
           : new THREE.Vector3(hx + roomHalf, 0, hz);
-    return captureSceneChildrenAsGroup(startIndex, pivot);
+    const section = captureSceneChildrenAsGroup(startIndex, pivot);
+    section.userData.roomExpansionAxis = sideIndex < 2 ? 'x' : 'z';
+    return section;
   });
 }
 
@@ -2121,6 +2145,9 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
     paintingLayoutCount: Math.max(1, Math.ceil(totalPaintings / 8)) * 8,
     ...refs,
     wallSections,
+    wallBaseRoomSize: roomSize,
+    signMesh: sign,
+    hallLight: light,
     moveTasks: new Set(),
     buildBaseX: 0, buildBaseZ: 0, buildProgress: 0,
     builderTarget: new THREE.Vector3(hx, 2.0, hz)
@@ -2236,6 +2263,9 @@ hallData.forEach((data) => {
     paintingLayoutCount: Math.max(1, Math.ceil(GALLERY[artist].length / 8)) * 8,
     ...refs,
     wallSections,
+    wallBaseRoomSize: roomSize,
+    signMesh,
+    hallLight,
     moveTasks: new Set(),
     buildBaseX: 0, buildBaseZ: 0, buildProgress: 1
   });
@@ -2395,6 +2425,165 @@ function createPaintingSlots(hx, hz, roomSize, paintingCount) {
   }
 
   return slots;
+}
+
+function refreshArtistHallBoundaries(hall) {
+  const oldColliders = new Set(hall.colliders || []);
+  for (let index = colliders.length - 1; index >= 0; index--) {
+    if (oldColliders.has(colliders[index])) colliders.splice(index, 1);
+  }
+  const oldMapWalls = new Set(hall.mapWalls || []);
+  for (let index = mapWalls.length - 1; index >= 0; index--) {
+    if (oldMapWalls.has(mapWalls[index])) mapWalls.splice(index, 1);
+  }
+
+  const half = hall.roomHalf;
+  const seg = (hall.roomSize - DOOR_W) / 2;
+  const offset = half - seg / 2;
+  const walls = [
+    { x: hall.x - offset, z: hall.z - half, w: seg, d: WALL_T },
+    { x: hall.x + offset, z: hall.z - half, w: seg, d: WALL_T },
+    { x: hall.x - offset, z: hall.z + half, w: seg, d: WALL_T },
+    { x: hall.x + offset, z: hall.z + half, w: seg, d: WALL_T },
+    { x: hall.x - half, z: hall.z - offset, w: WALL_T, d: seg },
+    { x: hall.x - half, z: hall.z + offset, w: WALL_T, d: seg },
+    { x: hall.x + half, z: hall.z - offset, w: WALL_T, d: seg },
+    { x: hall.x + half, z: hall.z + offset, w: WALL_T, d: seg }
+  ];
+  hall.colliders = walls.map(wall => addCollider(wall.x, wall.z, wall.w, wall.d, ROOM_H));
+  hall.mapWalls = walls.map(({x,z,w,d}) => {
+    const record = {x,z,w,d};
+    mapWalls.push(record);
+    return record;
+  });
+}
+
+function relayoutArtistHallPaintings(hall) {
+  const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, hall.paintingLayoutCount);
+  hall.roomGroup.updateMatrixWorld(true);
+  for (const record of paintingRecords.values()) {
+    if (record.artist !== hall.artist) continue;
+    const slotIndex = hall.paintings.indexOf(record.file);
+    const slot = slotIndex >= 0 ? slots[slotIndex] : null;
+    if (!slot) continue;
+
+    for (const mesh of record.meshes) unregisterInteractable(mesh);
+    const localPosition = hall.roomGroup.worldToLocal(new THREE.Vector3(slot.x, 2.2, slot.z));
+    record.group.position.copy(localPosition);
+    record.group.rotation.y = slot.rotY;
+
+    if (record.collider) {
+      removePaintingColliderFromGrid(record.collider);
+      const halfW = (record.collider.maxX - record.collider.minX) / 2;
+      const halfD = (record.collider.maxZ - record.collider.minZ) / 2;
+      record.collider.minX = slot.x - halfW;
+      record.collider.maxX = slot.x + halfW;
+      record.collider.minZ = slot.z - halfD;
+      record.collider.maxZ = slot.z + halfD;
+      indexPaintingColliderInGrid(record.collider);
+    }
+    for (const mesh of record.meshes) registerInteractable(mesh, slot.x, slot.z);
+  }
+  if (typeof wheelchairWalkabilityCache !== 'undefined') wheelchairWalkabilityCache.clear();
+}
+
+function finishArtistHallExpansion(hall, state) {
+  if (hall.expansionState !== state) return;
+  const targetSize = state.targetRoomSize;
+  hall.roomSize = targetSize;
+  hall.roomHalf = targetSize / 2;
+  hall.paintingLayoutCount = state.targetLayoutCount;
+
+  const data = hallData.find(item => item.artist === hall.artist);
+  if (data) {
+    data.roomSize = targetSize;
+    data.roomHalf = hall.roomHalf;
+    data.numPaintings = state.requestedCount;
+  }
+  const roomSizeIndex = artists.indexOf(hall.artist);
+  if (roomSizeIndex >= 0) roomSizes[roomSizeIndex] = targetSize;
+  const mapHall = (hall.mapHalls || []).find(item => item.artist === hall.artist);
+  if (mapHall) {
+    mapHall.w = targetSize;
+    mapHall.d = targetSize;
+  }
+  if (hall.signMesh) {
+    hall.signMesh.position.set(hall.x, hall.signMesh.position.y, hall.z - hall.roomHalf - 1.55);
+  }
+  if (hall.hallLight) hall.hallLight.distance = targetSize * 1.65;
+
+  refreshArtistHallBoundaries(hall);
+  relayoutArtistHallPaintings(hall);
+  hall.expansionState = null;
+  hall.expansionTask = null;
+}
+
+function expandArtistHall(hall, requestedCount) {
+  if (!hall || requestedCount <= hall.paintingLayoutCount) return true;
+  const targetRoomSize = getRoomSize(requestedCount);
+  const targetLayoutCount = Math.ceil(requestedCount / 8) * 8;
+  if (targetRoomSize > maxRoomSize) {
+    showCatalogReloadNotice('Для коллекции закончился резерв места вокруг комнаты');
+    return false;
+  }
+
+  if (hall.expansionState) {
+    hall.expansionState.requestedCount = Math.max(hall.expansionState.requestedCount, requestedCount);
+    hall.expansionState.targetLayoutCount = Math.max(hall.expansionState.targetLayoutCount, targetLayoutCount);
+    hall.expansionState.targetRoomSize = Math.max(hall.expansionState.targetRoomSize, targetRoomSize);
+    hall.paintingLayoutCount = hall.expansionState.targetLayoutCount;
+    return true;
+  }
+
+  const baseRoomSize = hall.roomSize;
+  const wallBaseRoomSize = hall.wallBaseRoomSize || baseRoomSize;
+  const state = {
+    baseRoomSize,
+    wallBaseRoomSize,
+    requestedCount,
+    targetLayoutCount,
+    targetRoomSize
+  };
+  hall.expansionState = state;
+  hall.paintingLayoutCount = targetLayoutCount;
+
+  let expansionFinished = false;
+  hall.expansionTask = builders.enqueue(
+    new THREE.Vector3(hall.x, 2.0, hall.z),
+    () => {},
+    progress => {
+      const eased = progress * progress * (3 - 2 * progress);
+      const currentTarget = Math.max(state.targetRoomSize, baseRoomSize);
+      const segmentLength = size => Math.max(0.001, (size - DOOR_W) / 2);
+      const baseFactor = segmentLength(baseRoomSize) / segmentLength(wallBaseRoomSize);
+      const targetFactor = segmentLength(currentTarget) / segmentLength(wallBaseRoomSize);
+      const factor = THREE.MathUtils.lerp(baseFactor, targetFactor, eased);
+
+      if (hall.signMesh) {
+        const baseSignZ = hall.z - baseRoomSize / 2 - 1.55;
+        const targetSignZ = hall.z - currentTarget / 2 - 1.55;
+        hall.signMesh.position.z = THREE.MathUtils.lerp(baseSignZ, targetSignZ, eased);
+      }
+
+      for (const section of hall.wallSections) {
+        const axis = section.userData.roomExpansionAxis || 'x';
+        section.scale[axis] = factor;
+        section.traverse(object => {
+          if (!object.userData.roomDoorPart) return;
+          const basePosition = object.userData.basePosition;
+          const baseScale = object.userData.baseScale;
+          if (!basePosition || !baseScale) return;
+          object.position[axis] = basePosition[axis] / factor;
+          object.scale[axis] = baseScale[axis] / factor;
+        });
+      }
+      if (progress >= 1 && !expansionFinished) {
+        expansionFinished = true;
+        finishArtistHallExpansion(hall, state);
+      }
+    }
+  );
+  return true;
 }
 
 function getPaintingStableKey(artist, file) {
