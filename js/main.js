@@ -2078,6 +2078,7 @@ function createRuntimeArtistHall(artist, totalPaintings, cell, insertIndex) {
 
   const hx = (cell.col - Math.floor(GRID_COLS / 2)) * CELL_SIZE;
   const hz = (cell.row - Math.floor(GRID_ROWS / 2)) * CELL_SIZE;
+  if (!canPlaceArtistRoomAt(hx, hz, roomSize)) return null;
   const roomHalf = roomSize / 2;
   const colorIndex = insertIndex % HALL_PALETTE.length;
   const accentColor = HALL_PALETTE[colorIndex];
@@ -2532,6 +2533,19 @@ function finishArtistHallExpansion(hall, state) {
   hall.expansionTask = null;
 }
 
+function canPlaceArtistRoomAt(x, z, roomSize, excludedHall = null) {
+  const half = roomSize / 2;
+  const minimumClearance = 0.5;
+  return artistHalls.every(other => {
+    if (other === excludedHall) return true;
+    const plannedSize = Math.max(other.roomSize || 0, other.expansionState?.targetRoomSize || 0);
+    const requiredDistance = half + plannedSize / 2 + minimumClearance;
+    // Two square rooms are clear when at least one axis has enough separation.
+    return Math.abs(x - other.x) >= requiredDistance ||
+           Math.abs(z - other.z) >= requiredDistance;
+  });
+}
+
 function expandArtistHall(hall, requestedCount) {
   if (!hall) return false;
   const targetRoomSize = getRoomSize(requestedCount);
@@ -2541,13 +2555,22 @@ function expandArtistHall(hall, requestedCount) {
     return false;
   }
   if (hall.expansionState) {
+    const nextTargetRoomSize = Math.max(hall.expansionState.targetRoomSize, targetRoomSize);
+    if (!canPlaceArtistRoomAt(hall.x, hall.z, nextTargetRoomSize, hall)) {
+      showCatalogReloadNotice('Соседний зал уже расширен — для следующего увеличения не хватает прохода');
+      return false;
+    }
     hall.expansionState.requestedCount = Math.max(hall.expansionState.requestedCount, requestedCount);
     hall.expansionState.targetLayoutCount = Math.max(hall.expansionState.targetLayoutCount, targetLayoutCount);
-    hall.expansionState.targetRoomSize = Math.max(hall.expansionState.targetRoomSize, targetRoomSize);
+    hall.expansionState.targetRoomSize = nextTargetRoomSize;
     hall.paintingLayoutCount = hall.expansionState.targetLayoutCount;
     return true;
   }
   if (requestedCount <= hall.paintingLayoutCount) return true;
+  if (!canPlaceArtistRoomAt(hall.x, hall.z, targetRoomSize, hall)) {
+    showCatalogReloadNotice('Соседний зал уже расширен — для увеличения не хватает прохода');
+    return false;
+  }
 
   const baseRoomSize = hall.roomSize;
   const wallBaseRoomSize = hall.wallBaseRoomSize || baseRoomSize;
