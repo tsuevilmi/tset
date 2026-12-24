@@ -4576,13 +4576,20 @@ function updateFilmThiefSight(target, now) {
   if (!filmThiefState.lastPlayerSample) {
     filmThiefState.lastPlayerSample = target.clone();
     filmThiefState.lastPlayerSampleAt = now;
+    filmThiefState.playerVelocity = new THREE.Vector3();
   }
   let playerMoving = false;
-  if (now - filmThiefState.lastPlayerSampleAt >= 420) {
-    playerMoving = Math.hypot(
-      target.x - filmThiefState.lastPlayerSample.x,
-      target.z - filmThiefState.lastPlayerSample.z
-    ) > 0.32;
+  if (now - filmThiefState.lastPlayerSampleAt >= 620) {
+    const sampleDt = Math.max(0.1, (now - filmThiefState.lastPlayerSampleAt) / 1000);
+    const dx = target.x - filmThiefState.lastPlayerSample.x;
+    const dz = target.z - filmThiefState.lastPlayerSample.z;
+    playerMoving = Math.hypot(dx, dz) > 0.32;
+    if (canSee || filmThiefState.mode === 'chasing') {
+      if (!filmThiefState.playerVelocity) filmThiefState.playerVelocity = new THREE.Vector3();
+      filmThiefState.playerVelocity.set(dx / sampleDt, 0, dz / sampleDt);
+      const velocityLength = filmThiefState.playerVelocity.length();
+      if (velocityLength > 6) filmThiefState.playerVelocity.multiplyScalar(6 / velocityLength);
+    }
     filmThiefState.lastPlayerSample.copy(target);
     filmThiefState.lastPlayerSampleAt = now;
   }
@@ -4703,6 +4710,14 @@ function updateFilmThief(dt) {
 
   let destination = playerTarget;
   let speed = filmThiefState.reason === 'deleted' ? 4.2 : 3.9;
+  if (filmThiefState.mode === 'chasing' && filmThiefState.playerVelocity) {
+    // Pac-Man-like interception: aim a little ahead of the visible player's
+    // movement vector rather than following their current tile.
+    destination = playerTarget.clone().addScaledVector(filmThiefState.playerVelocity, 1.15);
+    if (checkCollision(destination.x, destination.z, destination.y + 0.58, 0.48)) {
+      destination.copy(playerTarget);
+    }
+  }
   if (filmThiefState.mode === 'searching') {
     if (now >= filmThiefState.nextSearchAt &&
         Math.hypot(
