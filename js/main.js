@@ -3531,6 +3531,7 @@ let nightmareTimerLastSecond = -1;
 let nightmareTimerHideTimer = null;
 const nightmareMazeMeshes = [];
 const nightmareMazeSegments = [];
+const nightmareMazeAnimatingSegments = [];
 const nightmareMazeColliders = [];
 const nightmareMazeMapWalls = [];
 const nightmareMazeMaterial = new THREE.MeshStandardMaterial({
@@ -3622,6 +3623,7 @@ function removeNightmareMaze() {
   nightmareMazeMeshes.forEach(mesh => scene.remove(mesh));
   nightmareMazeMeshes.length = 0;
   nightmareMazeSegments.length = 0;
+  nightmareMazeAnimatingSegments.length = 0;
   nightmareMazeColliders.length = 0;
   nightmareMazeMapWalls.length = 0;
   nightmareMazeNextShiftAt = 0;
@@ -3684,8 +3686,7 @@ function regenerateNightmareMaze() {
 
       const mesh = new THREE.Mesh(nightmareMazeGeometry, nightmareMazeMaterial);
       mesh.position.set(x, 1.425, z);
-      mesh.scale.set(wallWidth, 2.85 * 0.08, wallDepth);
-      mesh.userData.nightmareMazeFade = 0;
+      mesh.scale.set(wallWidth, 2.85, wallDepth);
       // Maze barriers do not cast shadows: this removes a major rendering cost.
       mesh.castShadow = false;
       mesh.receiveShadow = false;
@@ -3699,10 +3700,8 @@ function regenerateNightmareMaze() {
       nightmareMazeSegments.push({
         mesh, collider, mapWall, x, z, horizontal, tileSize,
         baseLength: length, wallThickness,
-        currentWidth: wallWidth, currentDepth: wallDepth,
-        fromWidth: wallWidth, fromDepth: wallDepth,
-        targetWidth: wallWidth, targetDepth: wallDepth,
-        transitionStart: 0, transitionDuration: 2400
+        currentHeight: 2.85, fromHeight: 2.85, targetHeight: 2.85,
+        isOpen: false, transitionStart: 0, transitionDuration: 1500
       });
     }
   }
@@ -3712,56 +3711,54 @@ function regenerateNightmareMaze() {
 
 function scheduleNightmareMazeChange(now) {
   if (!nightmareMazeSegments.length) {
-    nightmareMazeNextShiftAt = now + 7600;
+    nightmareMazeNextShiftAt = now + 9800;
     return;
   }
 
   nightmareMazePhase += 1;
-  const safeSegments = [];
+  const closedCandidates = [];
+  const openCandidates = [];
   for (let index = 0; index < nightmareMazeSegments.length; index++) {
     const segment = nightmareMazeSegments[index];
+    if (segment.transitionStart) continue;
     const playerDistance = Math.hypot(segment.x - camera.position.x, segment.z - camera.position.z);
     const eyeDistance = filmThiefEye.visible
       ? Math.hypot(segment.x - filmThiefEye.position.x, segment.z - filmThiefEye.position.z)
       : Infinity;
-    // Do not open or close a barrier right beside either character.
-    if (playerDistance < 3.8 || eyeDistance < 2.8) continue;
+    if (playerDistance < 4.2 || eyeDistance < 3.2) continue;
 
     const value = Math.sin(
       (index + 1) * 127.1 + (nightmareMazePhase + 1) * 311.7 + 53.9
     ) * 43758.5453;
-    safeSegments.push({ segment, index, rank: value - Math.floor(value) });
+    const candidate = { segment, rank: value - Math.floor(value) };
+    (segment.isOpen ? openCandidates : closedCandidates).push(candidate);
   }
 
-  // Move a small set of openings around the building. The other walls stay
-  // intact, so the maze remains dense instead of turning into a field of gaps.
-  safeSegments.sort((a, b) => a.rank - b.rank);
-  const openingCount = Math.min(
-    safeSegments.length,
-    Math.max(1, Math.round(safeSegments.length * 0.11))
-  );
-  const openings = new Set(safeSegments.slice(0, openingCount).map(item => item.segment));
+  // Change at most four gates per cycle. This keeps both CPU work and
+  // per-frame animation bounded on desktop and mobile devices.
+  closedCandidates.sort((a, b) => a.rank - b.rank);
+  openCandidates.sort((a, b) => a.rank - b.rank);
+  const gatesToOpen = closedCandidates.slice(0, 2);
+  const gatesToClose = openCandidates.slice(-2);
+  const beginGateTransition = (candidate, open) => {
+    const segment = candidate.segment;
+    segment.isOpen = open;
+    segment.fromHeight = segment.currentHeight;
+    segment.targetHeight = open ? 0.06 : 2.85;
+    segment.transitionStart = now;
+    segment.transitionDuration = 1500;
+    // Opened gates stop blocking immediately; a closing gate starts blocking
+    // only when it has visibly risen back to full height.
+    if (open) {
+      segment.collider.enabled = false;
+      segment.mapWall.enabled = false;
+    }
+    nightmareMazeAnimatingSegments.push(segment);
+  };
 
-  safeSegments.forEach(({ segment, index }) => {
-    const lengthScale = openings.has(segment) ? 0.16 : 1;
-    const nextWidth = segment.horizontal
-      ? segment.baseLength * lengthScale
-      : segment.wallThickness;
-    const nextDepth = segment.horizontal
-      ? segment.wallThickness
-      : segment.baseLength * lengthScale;
-    if (Math.abs(nextWidth - segment.currentWidth) < 0.06 &&
-        Math.abs(nextDepth - segment.currentDepth) < 0.06) return;
-
-    segment.fromWidth = segment.currentWidth;
-    segment.fromDepth = segment.currentDepth;
-    segment.targetWidth = nextWidth;
-    segment.targetDepth = nextDepth;
-    // Stagger the start slightly to avoid a single synchronized visual snap.
-    segment.transitionStart = now + (index % 9) * 55;
-  });
-
-  nightmareMazeNextShiftAt = now + 8200;
+  gatesToOpen.forEach(candidate => beginGateTransition(candidate, true));
+  gatesToClose.forEach(candidate => beginGateTransition(candidate, false));
+  nightmareMazeNextShiftAt = now + 9800;
 }
 
 function ensureNightmareAudioContext() {
@@ -3962,47 +3959,36 @@ function updateNightmareMode() {
   renderer.domElement.style.filter = `brightness(${pulse.toFixed(3)}) contrast(1.2) saturate(1.12)`;
   updateNightmareTimer(now);
 
-  // The maze is reconfigured in-place: no scene-wide removal/rebuild and no
-  // per-cycle geometry allocation. A few gates glide open/closed over 2.4 sec.
   if (nightmareMazeNextShiftAt && now >= nightmareMazeNextShiftAt) {
     scheduleNightmareMazeChange(now);
   }
 
-  for (const segment of nightmareMazeSegments) {
-    const mesh = segment.mesh;
-    if (mesh.userData.nightmareMazeFade < 1) {
-      mesh.userData.nightmareMazeFade = Math.min(1, mesh.userData.nightmareMazeFade + 0.12);
-      mesh.scale.y = 2.85 * (0.08 + 0.92 * mesh.userData.nightmareMazeFade);
-    }
-
-    if (!segment.transitionStart || now < segment.transitionStart) continue;
+  // Only a handful of active gates are animated; the rest of the maze is
+  // completely untouched between layout changes.
+  for (let index = nightmareMazeAnimatingSegments.length - 1; index >= 0; index--) {
+    const segment = nightmareMazeAnimatingSegments[index];
     const progress = THREE.MathUtils.clamp(
       (now - segment.transitionStart) / segment.transitionDuration,
       0, 1
     );
     const eased = progress * progress * (3 - 2 * progress);
-    const width = segment.fromWidth + (segment.targetWidth - segment.fromWidth) * eased;
-    const depth = segment.fromDepth + (segment.targetDepth - segment.fromDepth) * eased;
-    segment.currentWidth = width;
-    segment.currentDepth = depth;
-    mesh.scale.x = width;
-    mesh.scale.z = depth;
-
-    // Keep player collision and minimap geometry synchronized with the visible wall.
-    segment.collider.minX = segment.x - width / 2;
-    segment.collider.maxX = segment.x + width / 2;
-    segment.collider.minZ = segment.z - depth / 2;
-    segment.collider.maxZ = segment.z + depth / 2;
-    segment.mapWall.w = width;
-    segment.mapWall.d = depth;
+    const height = segment.fromHeight + (segment.targetHeight - segment.fromHeight) * eased;
+    segment.currentHeight = height;
+    segment.mesh.scale.y = height;
+    segment.mesh.position.y = height / 2;
 
     if (progress >= 1) {
-      segment.currentWidth = segment.targetWidth;
-      segment.currentDepth = segment.targetDepth;
+      segment.currentHeight = segment.targetHeight;
+      segment.mesh.scale.y = segment.targetHeight;
+      segment.mesh.position.y = segment.targetHeight / 2;
+      if (!segment.isOpen) {
+        segment.collider.enabled = true;
+        segment.mapWall.enabled = true;
+      }
       segment.transitionStart = 0;
+      nightmareMazeAnimatingSegments.splice(index, 1);
     }
   }
-  setRemoteNightmareFaces();
 }
 
 function startFilmThief(reason) {
@@ -5148,6 +5134,7 @@ const PLAYER_HEIGHT = 1.7;
 
 function checkCollision(x, z, y, radius = PLAYER_RADIUS) {
   for (const c of colliders) {
+    if (c.enabled === false) continue;
     if (x + radius > c.minX && x - radius < c.maxX &&
         z + radius > c.minZ && z - radius < c.maxZ &&
         y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
