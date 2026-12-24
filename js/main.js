@@ -1004,18 +1004,17 @@ for (let index = 0; index < 3; index++) {
   scene.add(glass);
 }
 
-const eyeBarAmbient = new THREE.AmbientLight(0x7d58ba, 0.35);
-scene.add(eyeBarAmbient);
-const eyeBarCyanLight = new THREE.PointLight(0x25eaff, 1.4, 13, 2);
-eyeBarCyanLight.position.set(EYE_BAR_LEFT_X + 1.2, 2.8, EYE_BAR_CENTER_Z - 1.2);
+// Local point lights are kept short-range so they do not spill through the sealed wall into the cinema.
+const eyeBarCyanLight = new THREE.PointLight(0x25eaff, 1.4, 4.2, 2);
+eyeBarCyanLight.position.set(EYE_BAR_CENTER_X - 2.8, 2.8, EYE_BAR_CENTER_Z - 0.8);
 eyeBarCyanLight.castShadow = false;
 scene.add(eyeBarCyanLight);
-const eyeBarPinkLight = new THREE.PointLight(0xff32c8, 1.25, 12, 2);
-eyeBarPinkLight.position.set(EYE_BAR_RIGHT_X - 1.2, 2.6, EYE_BAR_CENTER_Z + 0.6);
+const eyeBarPinkLight = new THREE.PointLight(0xff32c8, 1.25, 4.2, 2);
+eyeBarPinkLight.position.set(EYE_BAR_CENTER_X + 2.8, 2.6, EYE_BAR_CENTER_Z + 0.8);
 eyeBarPinkLight.castShadow = false;
 scene.add(eyeBarPinkLight);
-const eyeBarGoldLight = new THREE.PointLight(0xffbd63, 0.8, 8, 2);
-eyeBarGoldLight.position.set(EYE_BAR_CENTER_X, 2.2, eyeBarCounterZ - 1.1);
+const eyeBarGoldLight = new THREE.PointLight(0xffbd63, 0.8, 3.8, 2);
+eyeBarGoldLight.position.set(EYE_BAR_CENTER_X, 2.2, EYE_BAR_CENTER_Z);
 eyeBarGoldLight.castShadow = false;
 scene.add(eyeBarGoldLight);
 
