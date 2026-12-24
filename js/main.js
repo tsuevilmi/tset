@@ -272,10 +272,41 @@ const HALL_PALETTE_CSS = HALL_PALETTE.map(c => `#${c.toString(16).padStart(6, '0
    КОЛЛИДЕРЫ И ДАННЫЕ ДЛЯ МИНИ-КАРТЫ
    ========================================================= */
 const colliders = [];
+const staticColliderGrid = new Map();
+const STATIC_COLLISION_CELL_SIZE = 8;
 const mapWalls = [];
 const mapColumns = [];
 const mapBenches = [];
 const mapHalls = [];
+
+function indexStaticCollider(collider) {
+  const keys = [];
+  const minCellX = Math.floor(collider.minX / STATIC_COLLISION_CELL_SIZE);
+  const maxCellX = Math.floor(collider.maxX / STATIC_COLLISION_CELL_SIZE);
+  const minCellZ = Math.floor(collider.minZ / STATIC_COLLISION_CELL_SIZE);
+  const maxCellZ = Math.floor(collider.maxZ / STATIC_COLLISION_CELL_SIZE);
+  for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+    for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+      const key = `${cellX},${cellZ}`;
+      let bucket = staticColliderGrid.get(key);
+      if (!bucket) staticColliderGrid.set(key, bucket = []);
+      bucket.push(collider);
+      keys.push(key);
+    }
+  }
+  collider.staticGridKeys = keys;
+}
+
+function unindexStaticCollider(collider) {
+  for (const key of collider.staticGridKeys || []) {
+    const bucket = staticColliderGrid.get(key);
+    if (!bucket) continue;
+    const index = bucket.indexOf(collider);
+    if (index >= 0) bucket.splice(index, 1);
+    if (!bucket.length) staticColliderGrid.delete(key);
+  }
+  collider.staticGridKeys = [];
+}
 
 function addCollider(x, z, w, d, h, yBase = 0) {
   const collider = {
@@ -284,6 +315,7 @@ function addCollider(x, z, w, d, h, yBase = 0) {
     minY: yBase, maxY: yBase + h
   };
   colliders.push(collider);
+  indexStaticCollider(collider);
   return collider;
 }
 
@@ -1912,7 +1944,10 @@ function removeArtistHallFromWorld(artist) {
 
   const colliderSet = new Set(hall.colliders || []);
   for (let i = colliders.length - 1; i >= 0; i--) {
-    if (colliderSet.has(colliders[i])) colliders.splice(i, 1);
+    if (colliderSet.has(colliders[i])) {
+      unindexStaticCollider(colliders[i]);
+      colliders.splice(i, 1);
+    }
   }
   const mapWallSet = new Set(hall.mapWalls || []);
   for (let i = mapWalls.length - 1; i >= 0; i--) {
@@ -2505,7 +2540,10 @@ function createPaintingSlots(hx, hz, roomSize, paintingCount) {
 function refreshArtistHallBoundaries(hall) {
   const oldColliders = new Set(hall.colliders || []);
   for (let index = colliders.length - 1; index >= 0; index--) {
-    if (oldColliders.has(colliders[index])) colliders.splice(index, 1);
+    if (oldColliders.has(colliders[index])) {
+      unindexStaticCollider(colliders[index]);
+      colliders.splice(index, 1);
+    }
   }
   const oldMapWalls = new Set(hall.mapWalls || []);
   for (let index = mapWalls.length - 1; index >= 0; index--) {
@@ -5812,10 +5850,20 @@ const PLAYER_RADIUS = 0.35;
 const PLAYER_HEIGHT = 1.7;
 
 function checkCollision(x, z, y, radius = PLAYER_RADIUS) {
-  for (const c of colliders) {
-    if (x + radius > c.minX && x - radius < c.maxX &&
-        z + radius > c.minZ && z - radius < c.maxZ &&
-        y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
+  const staticMinCellX = Math.floor((x - radius) / STATIC_COLLISION_CELL_SIZE);
+  const staticMaxCellX = Math.floor((x + radius) / STATIC_COLLISION_CELL_SIZE);
+  const staticMinCellZ = Math.floor((z - radius) / STATIC_COLLISION_CELL_SIZE);
+  const staticMaxCellZ = Math.floor((z + radius) / STATIC_COLLISION_CELL_SIZE);
+  for (let cellZ = staticMinCellZ; cellZ <= staticMaxCellZ; cellZ++) {
+    for (let cellX = staticMinCellX; cellX <= staticMaxCellX; cellX++) {
+      const bucket = staticColliderGrid.get(`${cellX},${cellZ}`);
+      if (!bucket) continue;
+      for (const c of bucket) {
+        if (x + radius > c.minX && x - radius < c.maxX &&
+            z + radius > c.minZ && z - radius < c.maxZ &&
+            y > c.minY && y - PLAYER_HEIGHT < c.maxY) return true;
+      }
+    }
   }
 
   const mazeMinX = Math.floor((x - radius) / NIGHTMARE_COLLISION_CELL_SIZE);
