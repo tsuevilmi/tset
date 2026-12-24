@@ -160,26 +160,13 @@ function createStickman(id, nickname, color) {
   }
   headPivot.add(normalFace);
 
-  // The nightmare face is a local visual overlay; it does not change player state.
+  // During a nightmare other players keep their regular faces, with only glowing red eyes.
   const nightmareFace = new THREE.Group();
-  const nightmareEyeMat = new THREE.MeshBasicMaterial({ color: 0xff1738 });
-  const nightmareMouthMat = new THREE.MeshBasicMaterial({ color: 0x100005 });
+  const nightmareEyeMat = new THREE.MeshBasicMaterial({ color: 0xff0808, toneMapped: false });
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), nightmareEyeMat);
-    eye.position.set(side * 0.065, 0.025, -0.174);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.031, 10, 8), nightmareEyeMat);
+    eye.position.set(side * 0.065, 0.025, -0.176);
     nightmareFace.add(eye);
-  }
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.022, 0.018), nightmareMouthMat);
-  mouth.position.set(0, -0.075, -0.17);
-  nightmareFace.add(mouth);
-  for (const side of [-1, 1]) {
-    const fang = new THREE.Mesh(
-      new THREE.ConeGeometry(0.014, 0.05, 5),
-      new THREE.MeshBasicMaterial({ color: 0xf4dce0 })
-    );
-    fang.position.set(side * 0.035, -0.086, -0.184);
-    fang.rotation.x = Math.PI;
-    nightmareFace.add(fang);
   }
   nightmareFace.visible = false;
   headPivot.add(nightmareFace);
