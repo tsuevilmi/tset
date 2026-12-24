@@ -3360,40 +3360,8 @@ function parkMovieVideoElement() {
 }
 
 function updateMovieVideoOverlay() {
-  if (!isMobile || !isProjecting || !moviePlayback || moviePlayback.type !== 'video' ||
-      !moviePlayback.video || moviePlayback.video.videoWidth <= 0 || moviePlayback.video.videoHeight <= 0 ||
-      !isLocalPlayerInsideCinema(-0.08)) {
-    parkMovieVideoElement();
-    return;
-  }
-
-  // Mobile Safari/Chrome can play an inline <video> but fail to composite a video
-  // element transformed into a WebGL plane. Use a native, centered theater surface
-  // on phones instead. The media continues playing while the local player stays in
-  // the cinema; leaving the room parks the overlay without pausing playback.
-  const video = moviePlayback.video;
-  video.classList.add('projected-video');
-  video.style.position = 'fixed';
-  video.style.left = '50%';
-  video.style.top = '43%';
-  video.style.right = 'auto';
-  video.style.bottom = 'auto';
-  video.style.width = 'auto';
-  video.style.height = 'auto';
-  video.style.maxWidth = '92vw';
-  video.style.maxHeight = '43dvh';
-  video.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
-  video.style.opacity = '1';
-  video.style.visibility = 'visible';
-  video.style.transform = 'translate(-50%, -50%)';
-  video.style.objectFit = 'contain';
-  video.style.border = '2px solid rgba(190,157,105,.9)';
-  video.style.borderRadius = '4px';
-  video.style.boxShadow = '0 12px 36px rgba(0,0,0,.5)';
-  video.style.zIndex = '25';
-  // The native overlay is the mobile display. Keep the 3D standby plane hidden
-  // while inside the cinema to avoid a second title showing through underneath.
-  cinemaScreen.visible = false;
+  // Video is rendered on the 3D cinema screen, never over the player's HUD.
+  if (projectionVideoElement?.classList.contains('projected-video')) parkMovieVideoElement();
 }
 
 function makeMovieErrorTexture(error) {
@@ -3952,18 +3920,8 @@ async function loadProjectionItem(index) {
 
       playback.loading = false;
       video.playbackRate = playback.speed;
-      if (isMobile) {
-        // Мобильный браузер рисует собственный video element поверх проекционного
-        // экрана. Это обходит WebGL/Canvas копирование видеокадров, дававшее purple.
-        playback.useDomVideoOverlay = true;
-        playback.videoCanvas = null;
-        playback.videoCtx = null;
-        cinemaScreen.visible = false;
-        screenMaterial.map = standbyTexture;
-        screenMaterial.needsUpdate = true;
-        updateMovieVideoOverlay();
-      } else {
-        const maxTextureEdge = 1920;
+      {
+        const maxTextureEdge = isMobile ? 1280 : 1920;
         const frameScale = Math.min(1, maxTextureEdge / Math.max(video.videoWidth, video.videoHeight));
         const videoCanvas = document.createElement('canvas');
         videoCanvas.width = Math.max(1, Math.round(video.videoWidth * frameScale));
