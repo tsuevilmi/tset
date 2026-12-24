@@ -1276,24 +1276,48 @@ function makeFilmLabel(title) {
 }
 
 const movieReelMeshes = [];
-const rackWallZ = -CINEMA_HALF_D + 0.32;
+const movieReelLabels = [];
+const movieRowCounts = [0, 0, 0];
+const movieShelfMeshes = [];
+const rackWallZ = -CINEMA_HALF + 0.32;
 const rackPitch = 1.35;
-const rackTotalW = (Math.max(1, CINEMA_COLS) - 1) * rackPitch;
-const rackStartX = CINEMA_CENTER_X - rackTotalW / 2;
-for (let row = 0; row < CINEMA_ROWS; row++) {
+
+function updateMovieShelf(row, count, firstX, lastX) {
   const shelfY = 0.86 + row * 1.18;
-  const rowCount = Math.max(0, Math.min(CINEMA_COLS, MOVIES.length - row * CINEMA_COLS));
-  const shelfWidth = Math.max(1.25, (rowCount - 1) * rackPitch + 1.25);
-  const shelf = new THREE.Mesh(new THREE.BoxGeometry(shelfWidth, 0.09, 0.52), shelfMat);
-  shelf.position.set(CINEMA_CENTER_X, shelfY, rackWallZ + 0.34);
-  shelf.castShadow = true; scene.add(shelf);
+  const width = Math.max(1.25, (count - 1) * rackPitch + 1.25);
+  let shelf = movieShelfMeshes[row];
+  if (!shelf) {
+    shelf = new THREE.Mesh(new THREE.BoxGeometry(width, 0.09, 0.52), shelfMat);
+    movieShelfMeshes[row] = shelf;
+    scene.add(shelf);
+  } else {
+    shelf.geometry.dispose();
+    shelf.geometry = new THREE.BoxGeometry(width, 0.09, 0.52);
+  }
+  shelf.position.set((firstX + lastX) / 2, shelfY, rackWallZ + 0.34);
+  shelf.castShadow = true;
 }
-MOVIES.forEach((movie, index) => {
-  const col = index % CINEMA_COLS;
+
+function createMovieReel(movie, index, dynamic = false) {
   const row = Math.floor(index / CINEMA_COLS);
-  const rowCount = Math.min(CINEMA_COLS, MOVIES.length - row * CINEMA_COLS);
-  const rowStartX = CINEMA_CENTER_X - ((rowCount - 1) * rackPitch) / 2;
-  const x = rowStartX + col * rackPitch;
+  const col = index % CINEMA_COLS;
+  if (row >= 3) return null;
+
+  let x, rowCount;
+  if (dynamic) {
+    rowCount = movieRowCounts[row] || 0;
+    const firstX = rowCount > 0
+      ? CINEMA_CENTER_X - ((rowCount - 1) * rackPitch) / 2
+      : CINEMA_CENTER_X;
+    x = firstX + rowCount * rackPitch;
+    updateMovieShelf(row, rowCount + 1, firstX, x);
+    movieRowCounts[row] = rowCount + 1;
+  } else {
+    rowCount = movieRowCounts[row] || 1;
+    const rowStartX = CINEMA_CENTER_X - ((rowCount - 1) * rackPitch) / 2;
+    x = rowStartX + col * rackPitch;
+  }
+
   const y = 1.42 + row * 1.18;
   const z = rackWallZ + 0.66;
   const reelGroup = new THREE.Group();
@@ -1315,20 +1339,58 @@ MOVIES.forEach((movie, index) => {
   movieReelMeshes.push(reelBody);
 
   const clipCount = Array.isArray(movie.items) ? movie.items.length : 1;
-  const label = makeFilmLabel(`${movie.title || movie.name || `FILM ${index+1}`} · ${clipCount} CLIP${clipCount === 1 ? '' : 'S'}`);
+  const label = makeFilmLabel(`${movie.title || movie.name || `FILM ${index + 1}`} · ${clipCount} CLIP${clipCount === 1 ? '' : 'S'}`);
   label.position.set(x, y - 0.47, rackWallZ + 0.92);
   scene.add(label);
-});
+  movieReelLabels.push(label);
 
-const builders = createBuilders(scene, { x: CINEMA_CENTER_X, z: rackWallZ });
+  if (dynamic) registerInteractable(reelBody, x, z);
+  return new THREE.Vector3(x, y, z);
+}
 
-// Catalog changes can alter the building geometry. Offer a safe rebuild rather
-// than silently moving walls around players who are already inside.
-const catalogVersion = JSON.stringify([GALLERY, MOVIES]);
+// Reserve three shelf levels: new reels can be placed immediately without
+// changing the cinema room dimensions while players are inside it.
+for (let row = 0; row < 3; row++) {
+  movieRowCounts[row] = Math.max(0, Math.min(CINEMA_COLS, MOVIES.length - row * CINEMA_COLS));
+  const count = Math.max(1, movieRowCounts[row]);
+  const firstX = movieRowCounts[row] > 0
+    ? CINEMA_CENTER_X - ((movieRowCounts[row] - 1) * rackPitch) / 2
+    : CINEMA_CENTER_X;
+  updateMovieShelf(row, count, firstX, firstX + (count - 1) * rackPitch);
+}
+MOVIES.forEach((movie, index) => createMovieReel(movie, index, false));
+
+const builders = createBuilders(scene, camera);
+const knownGalleryFiles = new Map(
+  Object.entries(GALLERY).map(([artist, files]) => [artist, new Set(files)])
+);
+const knownMovieKeys = new Set(MOVIES.map(movie => getMovieStableKey(movie)));
+const hallByArtist = new Map(artistHalls.map(hall => [hall.artist, hall]));
 let catalogCheckRunning = false;
 let catalogNotice = null;
+
+function showCatalogReloadNotice(message) {
+  if (catalogNotice) return;
+  catalogNotice = document.createElement('button');
+  catalogNotice.textContent = message;
+  catalogNotice.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10000;padding:12px;background:#24201b;color:white;border:1px solid #c4a16d;border-radius:8px;cursor:pointer';
+  catalogNotice.addEventListener('click', () => location.reload());
+  document.body.appendChild(catalogNotice);
+}
+
+function getQueuedMovieTarget(index, queuedPerRow) {
+  const row = Math.floor(index / CINEMA_COLS);
+  if (row >= 3) return null;
+  const countBefore = movieRowCounts[row] + queuedPerRow[row];
+  const firstX = countBefore > 0
+    ? CINEMA_CENTER_X - ((countBefore - 1) * rackPitch) / 2
+    : CINEMA_CENTER_X;
+  const x = firstX + countBefore * rackPitch;
+  return new THREE.Vector3(x, 1.42 + row * 1.18, rackWallZ + 0.66);
+}
+
 async function checkCatalogUpdates() {
-  if (catalogCheckRunning || catalogNotice) return;
+  if (catalogCheckRunning) return;
   catalogCheckRunning = true;
   try {
     const [galleryResponse, movieResponse] = await Promise.all([
@@ -1338,22 +1400,71 @@ async function checkCatalogUpdates() {
     if (!galleryResponse.ok || !movieResponse.ok) return;
     const gallery = await galleryResponse.json();
     const movieData = await movieResponse.json();
-    const movies = Array.isArray(movieData) ? movieData : (movieData.movies || []);
-    if (JSON.stringify([gallery, movies]) === catalogVersion) return;
-    builders.notify();
-    catalogNotice = document.createElement('button');
-    catalogNotice.textContent = 'Новые экспонаты — обновить галерею';
-    catalogNotice.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10000;padding:12px;background:#24201b;color:white;border:1px solid #c4a16d;border-radius:8px;cursor:pointer';
-    catalogNotice.addEventListener('click', () => location.reload());
-    document.body.appendChild(catalogNotice);
+    const latestMovies = Array.isArray(movieData) ? movieData : (movieData.movies || []);
+
+    for (const [artist, files] of Object.entries(gallery || {})) {
+      let known = knownGalleryFiles.get(artist);
+      if (!known) {
+        knownGalleryFiles.set(artist, new Set(files));
+        showCatalogReloadNotice('Новый художник — нажмите, чтобы перестроить галерею');
+        continue;
+      }
+      const hall = hallByArtist.get(artist);
+      for (const file of files) {
+        if (known.has(file)) continue;
+        known.add(file);
+        if (!hall) {
+          showCatalogReloadNotice('Новый зал — нажмите, чтобы перестроить галерею');
+          continue;
+        }
+
+        const currentCount = hall.paintings.length;
+        const slotsPerSegment = Math.max(1, Math.ceil(currentCount / 8));
+        const nextSlotsPerSegment = Math.max(1, Math.ceil((currentCount + 1) / 8));
+        if (nextSlotsPerSegment !== slotsPerSegment) {
+          showCatalogReloadNotice('Нужно расширить зал — нажмите, чтобы обновить галерею');
+          continue;
+        }
+        const slots = createPaintingSlots(hall.x, hall.z, hall.roomSize, currentCount + 1);
+        const slot = slots[currentCount];
+        if (!slot) {
+          showCatalogReloadNotice('Нет свободной стены — нажмите, чтобы обновить галерею');
+          continue;
+        }
+        hall.paintings.push(file);
+        builders.enqueue(new THREE.Vector3(slot.x, 2.2, slot.z), () => {
+          loadPaintingIntoSlot(artist, file, slot);
+        });
+      }
+    }
+
+    const queuedPerRow = [0, 0, 0];
+    for (const movie of latestMovies) {
+      const key = getMovieStableKey(movie);
+      if (!key || knownMovieKeys.has(key)) continue;
+      const index = MOVIES.length + queuedPerRow.reduce((sum, value) => sum + value, 0);
+      const row = Math.floor(index / CINEMA_COLS);
+      if (row >= 3) {
+        knownMovieKeys.add(key);
+        showCatalogReloadNotice('Кинополку нужно расширить — нажмите, чтобы обновить галерею');
+        continue;
+      }
+      const target = getQueuedMovieTarget(index, queuedPerRow);
+      queuedPerRow[row]++;
+      knownMovieKeys.add(key);
+      builders.enqueue(target, () => {
+        const placedIndex = MOVIES.length;
+        MOVIES.push(movie);
+        createMovieReel(movie, placedIndex, true);
+      });
+    }
   } catch (error) {
     console.warn('Проверка каталога:', error);
   } finally {
     catalogCheckRunning = false;
   }
 }
-setInterval(checkCatalogUpdates, 30000);
-
+setInterval(checkCatalogUpdates, 8000);
 
 // Свет входа и локальное слабое освещение кинозала.
 const cinemaEntryLight = new THREE.PointLight(0xc69b61, 0.65, 9, 2);
