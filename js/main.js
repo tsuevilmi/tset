@@ -1848,7 +1848,7 @@ function scheduleArtistHallRemoval(artist) {
   let startScales = null;
   let removed = false;
   builders.enqueue(
-    hall.builderTarget ? hall.builderTarget.clone() : new THREE.Vector3(hall.x, 2.0, hall.z),
+    hall.builderTarget || new THREE.Vector3(hall.x, 2.0, hall.z),
     () => { hall.roomGroup.visible = true; },
     progress => {
       hall.roomGroup.visible = true;
