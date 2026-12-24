@@ -2462,8 +2462,18 @@ function loadPaintingIntoSlot(artist, file, slot) {
       group.add(label);
 
       const parentHall = hallByArtist.get(artist);
-      if (parentHall?.roomGroup) parentHall.roomGroup.attach(group);
-      else scene.add(group);
+      if (parentHall?.roomGroup) {
+        const finalRootOffset = parentHall.pendingMovePosition ||
+          (parentHall.buildTask && parentHall.buildProgress < 1
+            ? new THREE.Vector3(Number(parentHall.buildBaseX) || 0, 0, Number(parentHall.buildBaseZ) || 0)
+            : parentHall.roomGroup.position);
+        // Keep the painting at its final world slot even if its room is still moving.
+        group.position.x -= finalRootOffset.x;
+        group.position.z -= finalRootOffset.z;
+        parentHall.roomGroup.add(group);
+      } else {
+        scene.add(group);
+      }
       registerInteractable(pMesh, liveSlot.x, liveSlot.z);
       registerInteractable(fMesh, liveSlot.x, liveSlot.z);
       const collider = addPaintingCollider(liveSlot.x, liveSlot.z, 0.3, 0.3, h + FRAME_PAD, 2.2 - (h + FRAME_PAD) / 2);
