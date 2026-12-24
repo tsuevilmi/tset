@@ -315,7 +315,7 @@
 
 /* Notice shown after the black eye takes a film reel. */
 .film-return-notice {
-  position:fixed; top:calc(env(safe-area-inset-top, 0px) + 22px); left:50%; z-index:260;
+  position:fixed; top:calc(env(safe-area-inset-top, 0px) + 66px); left:50%; z-index:260;
   max-width:min(92vw, 560px); padding:14px 20px; border:1px solid rgba(190,35,48,.85);
   border-radius:5px; background:rgba(8,7,10,.94); color:#fff0ed;
   font:700 14px/1.35 'Courier New',monospace; letter-spacing:.6px; text-align:center;
@@ -325,7 +325,7 @@
 }
 .film-return-notice.show { opacity:1; transform:translate(-50%,0); }
 @media (max-width: 700px) {
-  .film-return-notice { top:calc(env(safe-area-inset-top, 0px) + 12px); padding:12px 14px; font-size:12px; }
+  .film-return-notice { top:calc(env(safe-area-inset-top, 0px) + 58px); padding:12px 14px; font-size:12px; }
 }
 
 
@@ -444,4 +444,77 @@
   }
   .nightmare-stamina-label { font-size:8px; margin-bottom:5px; }
   .nightmare-stamina-track { height:6px; }
+}
+
+
+/* Short local jumpscare when the main pursuer catches the player. */
+#nightmareJumpscare {
+  display:none;
+  position:fixed;
+  inset:0;
+  z-index:285;
+  align-items:center;
+  justify-content:center;
+  flex-direction:column;
+  gap:20px;
+  overflow:hidden;
+  pointer-events:none;
+  background:radial-gradient(circle at center, rgba(125,0,9,.96), rgba(7,0,2,.99) 72%);
+}
+#nightmareJumpscare.active {
+  display:flex;
+  animation:nightmareJumpscareFlash .16s steps(2,end) infinite;
+}
+.nightmare-jumpscare-eye {
+  position:relative;
+  width:min(78vw, 560px);
+  aspect-ratio:1.55;
+  border:9px solid #510008;
+  border-radius:50%;
+  background:radial-gradient(ellipse at 50% 48%, #fff 0 42%, #e8dada 62%, #65000a 72%, #170004 80%);
+  box-shadow:0 0 26px 12px rgba(255,0,22,.55), 0 0 110px 48px rgba(255,0,18,.26);
+  animation:nightmareJumpscareEye .18s steps(2,end) infinite;
+}
+.nightmare-jumpscare-eye span {
+  position:absolute;
+  left:50%; top:50%;
+  width:34%; aspect-ratio:1;
+  transform:translate(-50%,-50%);
+  border-radius:50%;
+  background:radial-gradient(circle at 42% 38%, #ff5555 0 12%, #d90019 34%, #5d000b 68%, #090003 72%);
+  box-shadow:0 0 24px 12px rgba(255,0,18,.76);
+}
+.nightmare-jumpscare-eye span::after {
+  content:"";
+  position:absolute;
+  left:50%; top:50%;
+  width:34%; height:68%;
+  transform:translate(-50%,-50%);
+  border-radius:50%;
+  background:#050003;
+  box-shadow:0 0 8px rgba(255,0,0,.8);
+}
+.nightmare-jumpscare-caption {
+  color:#fff0f0;
+  font:900 clamp(22px, 5vw, 42px) 'Courier New',monospace;
+  letter-spacing:.22em;
+  text-shadow:0 0 12px #ff001b, 0 0 36px #a00014;
+  animation:nightmareJumpscareCaption .24s steps(2,end) infinite;
+}
+@keyframes nightmareJumpscareFlash {
+  0%, 100% { filter:brightness(1); }
+  50% { filter:brightness(1.7) contrast(1.25); }
+}
+@keyframes nightmareJumpscareEye {
+  0%, 100% { transform:translateX(-7px) scale(1.02); }
+  50% { transform:translateX(7px) scale(.96); }
+}
+@keyframes nightmareJumpscareCaption {
+  0%, 100% { opacity:1; transform:scale(1); }
+  50% { opacity:.72; transform:scale(1.06); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #nightmareJumpscare.active,
+  .nightmare-jumpscare-eye,
+  .nightmare-jumpscare-caption { animation:none; }
 }
