@@ -682,9 +682,6 @@ signCtx.fillStyle='#eee2cc'; signCtx.font='bold 54px monospace'; signCtx.textAli
 const secretSign = new THREE.Mesh(new THREE.PlaneGeometry(1.7,0.43),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(signCanvas),side:THREE.DoubleSide}));
 secretSign.position.set(secretX,1.95,secretBackZ+WALL_T/2+0.02); scene.add(secretSign);
 
-in(now * 2.1) * 0.08;
-}
-let eyeBarClock = 0;
 
 function isInsideSecretRoom(x, z) {
   const insideX = x > secretX - secretRoomWidth / 2 + 0.18 && x < secretX + secretRoomWidth / 2 - 0.18;
