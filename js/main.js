@@ -4152,6 +4152,7 @@ function seekGifPlayback(gif, totalElapsedMs) {
 
 function handleRemotePlayersSnapshot(records) {
   latestCinemaRecords = records;
+  syncRemoteFilmThiefEyes(records);
   // A spectator outside the room must not attach to the shared media.
   if (!isLocalPlayerInsideCinema(0)) {
     if (moviePlayback && moviePlayback.isRemote) stopProjection({ fromRemote: true });
@@ -4969,6 +4970,15 @@ const multiplayerSystem = createMultiplayerSystem({
     pitch,
     wheelchairYaw: isRidingWheelchair ? chair.rotation.y : null,
     heldFilm: heldFilm ? { active: true, title: String(heldFilm.title || heldFilm.name || 'ПЛЁНКА'), key: getMovieStableKey(heldFilm) } : null,
+    filmThief: filmThiefState ? {
+      active: true,
+      mode: filmThiefState.mode || 'chasing',
+      reason: filmThiefState.reason || 'leaving',
+      x: filmThiefEye.position.x,
+      y: filmThiefEye.position.y,
+      z: filmThiefEye.position.z
+    } : null,
+    nightmare: !!(filmThiefState && filmThiefState.mode === 'chasing'),
     cinema: getLocalCinemaSyncState(),
     running: !!(!isSitting && !flyMode && (isMobile ? mobile.runToggle : (keys['ShiftLeft'] || keys['ShiftRight'])) && (Math.abs(mobile.moveX || 0) + Math.abs(mobile.moveY || 0) > 0.05 || !!keys['KeyW'] || !!keys['KeyA'] || !!keys['KeyS'] || !!keys['KeyD'] || !!keys['ArrowUp'] || !!keys['ArrowDown'] || !!keys['ArrowLeft'] || !!keys['ArrowRight'])),
     sitting: !!isSitting,
@@ -4996,6 +5006,7 @@ const startScreen = document.getElementById('start');
 // если браузер отклонил первоначальное воспроизведение live-потока.
 addEventListener('pointerdown', () => {
   if (gameStarted && !galleryRadioStarted) startGalleryRadio();
+  if (gameStarted) ensureNightmareAudioContext();
 }, { passive: true });
 
 if (typeof window.__galleryMarkReady === 'function') window.__galleryMarkReady();
@@ -5028,6 +5039,7 @@ nicknameForm.addEventListener('submit', event => {
   startScreen.style.display = 'none';
   gameStarted = true;
   startGalleryRadio();
+  ensureNightmareAudioContext();
   void connectMultiplayer();
   if (!isMobile) renderer.domElement.requestPointerLock();
 });
@@ -5073,6 +5085,8 @@ function animate() {
   syncCinemaPresence();
   updateMoviePlayback(dt);
   updateFilmThief(dt);
+  updateRemoteFilmThiefEyes(dt);
+  updateNightmareMode();
   syncMovieHudVisibility();
   updateMovieVideoOverlay();
   updateScreenReveal();
