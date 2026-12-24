@@ -402,6 +402,7 @@ ceil.position.set(BUILDING_CENTER_X, ROOM_H, 0); scene.add(ceil);
 function makeWall(x, z, w, d, h = ROOM_H) {
   const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
   wall.position.set(x, h/2, z);
+  wall.userData.roomWallSegment = true;
   wall.receiveShadow = true;
   wall.castShadow = true;
   scene.add(wall);
@@ -411,6 +412,7 @@ function makeWall(x, z, w, d, h = ROOM_H) {
     new THREE.BoxGeometry(w + 0.015, 0.16, d + 0.015), trimMat
   );
   baseboard.position.set(x, 0.08, z);
+  baseboard.userData.roomWallSegment = true;
   scene.add(baseboard);
 
   addCollider(x, z, w, d, h);
@@ -2009,7 +2011,7 @@ function captureSceneChildrenAsGroup(startIndex, pivot = null) {
   if (pivot) group.position.copy(pivot);
   for (const object of objects) {
     group.attach(object);
-    if (object.userData.roomDoorPart) {
+    if (object.userData.roomDoorPart || object.userData.roomWallSegment) {
       object.userData.basePosition = object.position.clone();
       object.userData.baseScale = object.scale.clone();
     }
@@ -2554,10 +2556,23 @@ function expandArtistHall(hall, requestedCount) {
     progress => {
       const eased = progress * progress * (3 - 2 * progress);
       const currentTarget = Math.max(state.targetRoomSize, baseRoomSize);
-      const segmentLength = size => Math.max(0.001, (size - DOOR_W) / 2);
-      const baseFactor = segmentLength(baseRoomSize) / segmentLength(wallBaseRoomSize);
-      const targetFactor = segmentLength(currentTarget) / segmentLength(wallBaseRoomSize);
-      const factor = THREE.MathUtils.lerp(baseFactor, targetFactor, eased);
+      const geometryFor = size => {
+        const segment = Math.max(0.001, (size - DOOR_W) / 2);
+        return { segment, offset: size / 2 - segment / 2 };
+      };
+      const baseGeometry = geometryFor(wallBaseRoomSize);
+      const currentGeometry = geometryFor(baseRoomSize);
+      const targetGeometry = geometryFor(currentTarget);
+      const lengthRatio = THREE.MathUtils.lerp(
+        currentGeometry.segment / baseGeometry.segment,
+        targetGeometry.segment / baseGeometry.segment,
+        eased
+      );
+      const positionRatio = THREE.MathUtils.lerp(
+        currentGeometry.offset / baseGeometry.offset,
+        targetGeometry.offset / baseGeometry.offset,
+        eased
+      );
 
       if (hall.signMesh) {
         const baseSignZ = hall.z - baseRoomSize / 2 - 1.55;
@@ -2567,14 +2582,17 @@ function expandArtistHall(hall, requestedCount) {
 
       for (const section of hall.wallSections) {
         const axis = section.userData.roomExpansionAxis || 'x';
-        section.scale[axis] = factor;
         section.traverse(object => {
-          if (!object.userData.roomDoorPart) return;
           const basePosition = object.userData.basePosition;
           const baseScale = object.userData.baseScale;
           if (!basePosition || !baseScale) return;
-          object.position[axis] = basePosition[axis] / factor;
-          object.scale[axis] = baseScale[axis] / factor;
+          if (object.userData.roomWallSegment) {
+            object.position[axis] = basePosition[axis] * positionRatio;
+            object.scale[axis] = baseScale[axis] * lengthRatio;
+          } else if (object.userData.roomDoorPart) {
+            object.position[axis] = basePosition[axis];
+            object.scale[axis] = baseScale[axis];
+          }
         });
       }
       if (progress >= 1 && !expansionFinished) {
