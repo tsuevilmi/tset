@@ -4124,19 +4124,15 @@ async function loadProjectionItem(index) {
       playback.loading = false;
       video.playbackRate = playback.speed;
       if (isMobile) {
-        // A VideoTexture paints directly onto the cinema's 3D screen surface.
-        const texture = new THREE.VideoTexture(video);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.generateMipmaps = false;
-        playback.texture = texture;
+        // Do not attach a GPU video texture until the first decoded frame exists.
+        // On some mobile decoders the metadata-ready state still exposes a purple placeholder.
+        playback.texture = null;
         playback.videoCanvas = null;
         playback.videoCtx = null;
-        screenMaterial.map = texture;
-        // Mobile displays were previously dim; preserve a mild brightness lift without a DOM overlay.
-        screenMaterial.color.setRGB(1.22, 1.22, 1.22);
+        screenMaterial.map = standbyTexture;
+        screenMaterial.color.set(0xffffff);
         screenMaterial.needsUpdate = true;
+        attachMobileVideoTexture(playback);
       } else {
         const maxTextureEdge = 1920;
         const frameScale = Math.min(1, maxTextureEdge / Math.max(video.videoWidth, video.videoHeight));
@@ -4381,6 +4377,26 @@ document.getElementById('movieDownload').addEventListener('click', () => {
 
 document.getElementById('dropFilmButton').addEventListener('click', dropFilm);
 
+function attachMobileVideoTexture(playback) {
+  if (!isMobile || !playback || moviePlayback !== playback ||
+      playback.type !== 'video' || playback.texture || !playback.video) return false;
+  const video = playback.video;
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      video.videoWidth <= 0 || video.videoHeight <= 0) return false;
+
+  const texture = new THREE.VideoTexture(video);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  playback.texture = texture;
+  screenMaterial.map = texture;
+  screenMaterial.color.setRGB(1.12, 1.12, 1.12);
+  screenMaterial.needsUpdate = true;
+  return true;
+}
+
 function updateMoviePlayback(dt) {
   if (!isProjecting || !moviePlayback) return;
   if (moviePlayback.isRemote) applyRemoteMovieState(moviePlayback, false);
@@ -4390,8 +4406,11 @@ function updateMoviePlayback(dt) {
   }
 
   if (moviePlayback.type === 'video') {
-    // CanvasTexture обновляется вручную только при появлении нового видеокадра.
-    if (moviePlayback.video && moviePlayback.videoCanvas && moviePlayback.videoCtx) {
+    if (isMobile && !moviePlayback.texture) {
+      attachMobileVideoTexture(moviePlayback);
+    }
+    // Desktop CanvasTexture is updated manually when a new video frame appears.
+    if (!isMobile && moviePlayback.video && moviePlayback.videoCanvas && moviePlayback.videoCtx) {
       const video = moviePlayback.video;
       if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.currentTime !== moviePlayback.lastVideoTime) {
         try {
