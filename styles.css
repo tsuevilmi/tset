@@ -341,3 +341,40 @@
   transition:opacity .28s ease;
 }
 .nightmare-red-overlay.active { opacity:.88; }
+
+
+/* Survival timer for the pursuer nightmare. Match the gallery placard font. */
+#nightmareTimer {
+  display:none;
+  position:fixed;
+  top:calc(env(safe-area-inset-top, 0px) + 16px);
+  left:50%;
+  transform:translateX(-50%);
+  z-index:35;
+  padding:9px 14px;
+  color:#ffe4e2;
+  background:rgba(13,5,7,.88);
+  border:1px solid rgba(190,35,48,.82);
+  border-radius:4px;
+  box-shadow:0 5px 22px rgba(0,0,0,.32), 0 0 14px rgba(150,0,16,.22);
+  font:bold 12px 'Courier New',monospace;
+  letter-spacing:1.4px;
+  line-height:1;
+  white-space:nowrap;
+  pointer-events:none;
+  text-shadow:0 0 9px rgba(255,35,45,.38);
+}
+#nightmareTimer.show { display:block; }
+#nightmareTimer.finished {
+  color:#f0d7b0;
+  border-color:rgba(201,169,112,.78);
+  text-shadow:none;
+}
+@media (max-width: 900px) {
+  #nightmareTimer {
+    top:calc(env(safe-area-inset-top, 0px) + 11px);
+    padding:8px 10px;
+    font-size:10px;
+    letter-spacing:1px;
+  }
+}
