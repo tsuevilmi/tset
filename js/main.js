@@ -1281,7 +1281,7 @@ const movieReelLabels = [];
 const movieRowCounts = [0, 0, 0];
 const movieRowStartX = [CINEMA_CENTER_X, CINEMA_CENTER_X, CINEMA_CENTER_X];
 const movieShelfMeshes = [];
-const rackWallZ = -CINEMA_HALF + 0.32;
+const rackWallZ = -CINEMA_HALF_D + 0.32;
 const rackPitch = 1.35;
 
 function updateMovieShelf(row, count, firstX, lastX) {
