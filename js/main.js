@@ -2771,7 +2771,6 @@ function loadPaintingIntoSlot(artist, file, slot, onSettled = null) {
     texture => {
       try {
       if (!knownGalleryFiles.get(artist)?.has(file)) {
-        texture.dispose();
         return;
       }
       const liveHall = hallByArtist.get(artist);
@@ -2780,7 +2779,6 @@ function loadPaintingIntoSlot(artist, file, slot, onSettled = null) {
         ? createPaintingSlots(liveHall.x, liveHall.z, liveHall.roomSize, liveHall.paintingLayoutCount)[liveIndex]
         : slot;
       if (!liveSlot) {
-        texture.dispose();
         return;
       }
       const opaqueTex = makeOpaqueTexture(texture.image);
