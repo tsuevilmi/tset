@@ -3986,7 +3986,10 @@ function updateFilmThief(dt) {
       ) < 0.28) {
     filmThiefState.path.shift();
   }
-  const waypoint = filmThiefState.path[0] || target;
+  const pathWaypoint = filmThiefState.path[0];
+  const waypoint = pathWaypoint
+    ? new THREE.Vector3(pathWaypoint.x, target.y, pathWaypoint.z)
+    : target;
   moveFilmThiefWithCollision(waypoint, speed, dt);
   filmThiefEye.lookAt(camera.position);
   filmThiefEye.rotation.z = Math.sin(filmThiefState.elapsed * 7) * 0.06;
