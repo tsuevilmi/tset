@@ -1595,6 +1595,13 @@ async function checkCatalogUpdates() {
           builders.enqueue(record.group.position.clone(), () => removePaintingFromWorld(artist, file));
         }
       }
+
+      // Убираем пустые слоты после удалённых картин, чтобы оставшиеся работы
+      // занимали последовательные места и новая коллекция могла стать меньше.
+      if (hall) {
+        const remainingPaintings = hall.paintings.filter(Boolean);
+        hall.paintings.splice(0, hall.paintings.length, ...remainingPaintings);
+      }
     }
 
     // Удалённые киноплёнки остаются пустыми слотами на полке, чтобы новые
@@ -1638,7 +1645,7 @@ async function checkCatalogUpdates() {
       const newFiles = files.filter(file => !known.has(file));
       if (hall && newFiles.length) {
         const requestedCount = hall.paintings.length + newFiles.length;
-        if (!expandArtistHall(hall, requestedCount)) continue;
+        if (!resizeArtistHall(hall, requestedCount)) continue;
       }
 
       for (const file of files) {
@@ -1673,6 +1680,10 @@ async function checkCatalogUpdates() {
           if (currentSlot) queuePaintingLoad(artist, file, currentSlot);
         });
       }
+
+      // Resize after additions have been accounted for. When works were deleted,
+      // this sends the same eye builders to pull every wall back toward the hall.
+      if (hall) resizeArtistHall(hall, files.length);
     }
 
     for (const movie of latestMovies) {
@@ -2657,7 +2668,7 @@ function canPlaceArtistRoomAt(x, z, roomSize, excludedHall = null) {
   });
 }
 
-function expandArtistHall(hall, requestedCount) {
+function resizeArtistHall(hall, requestedCount) {
   if (!hall) return false;
   const targetRoomSize = getRoomSize(requestedCount);
   const targetLayoutCount = Math.ceil(requestedCount / 8) * 8;
@@ -2666,19 +2677,25 @@ function expandArtistHall(hall, requestedCount) {
     return false;
   }
   if (hall.expansionState) {
-    const nextTargetRoomSize = Math.max(hall.expansionState.targetRoomSize, targetRoomSize);
-    if (!canPlaceArtistRoomAt(hall.x, hall.z, nextTargetRoomSize, hall)) {
+    // The target may move either outward or inward while the builders are working.
+    if (targetRoomSize > hall.expansionState.targetRoomSize &&
+        !canPlaceArtistRoomAt(hall.x, hall.z, targetRoomSize, hall)) {
       showCatalogReloadNotice('Соседний зал уже расширен — для следующего увеличения не хватает прохода');
       return false;
     }
-    hall.expansionState.requestedCount = Math.max(hall.expansionState.requestedCount, requestedCount);
-    hall.expansionState.targetLayoutCount = Math.max(hall.expansionState.targetLayoutCount, targetLayoutCount);
-    hall.expansionState.targetRoomSize = nextTargetRoomSize;
-    hall.paintingLayoutCount = hall.expansionState.targetLayoutCount;
+    hall.expansionState.requestedCount = requestedCount;
+    hall.expansionState.targetLayoutCount = targetLayoutCount;
+    hall.expansionState.targetRoomSize = targetRoomSize;
+    hall.paintingLayoutCount = targetLayoutCount;
     return true;
   }
-  if (requestedCount <= hall.paintingLayoutCount) return true;
-  if (!canPlaceArtistRoomAt(hall.x, hall.z, targetRoomSize, hall)) {
+  if (targetRoomSize === hall.roomSize && targetLayoutCount === hall.paintingLayoutCount) {
+    const data = hallData.find(item => item.artist === hall.artist);
+    if (data) data.numPaintings = requestedCount;
+    return true;
+  }
+  if (targetRoomSize > hall.roomSize &&
+      !canPlaceArtistRoomAt(hall.x, hall.z, targetRoomSize, hall)) {
     showCatalogReloadNotice('Соседний зал уже расширен — для увеличения не хватает прохода');
     return false;
   }
@@ -2703,7 +2720,7 @@ function expandArtistHall(hall, requestedCount) {
     () => {},
     progress => {
       const eased = progress * progress * (3 - 2 * progress);
-      const currentTarget = Math.max(state.targetRoomSize, baseRoomSize);
+      const currentTarget = state.targetRoomSize;
       const geometryFor = size => {
         const segment = Math.max(0.001, (size - DOOR_W) / 2);
         return { segment, offset: size / 2 - segment / 2 };
